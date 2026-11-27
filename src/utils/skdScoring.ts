@@ -1,0 +1,188 @@
+import type {
+  CategoryCode,
+  ExamConfig,
+  LeaderboardEntry,
+  OptionLetter,
+  QuestionPrivateAnswer,
+  QuestionPublic,
+} from '../types';
+
+export interface SkdScoreSummary {
+  twkScore: number;
+  tiuScore: number;
+  tkpScore: number;
+  totalScore: number;
+  passingGradeTwk: number;
+  passingGradeTiu: number;
+  passingGradeTkp: number;
+  passedTwk: boolean;
+  passedTiu: boolean;
+  passedTkp: boolean;
+  passedPassingGrade: boolean;
+  twkCorrect: number;
+  twkWrong: number;
+  tiuCorrect: number;
+  tiuWrong: number;
+  unansweredCount: number;
+  tkpWeightBreakdown: Record<string, number>;
+  weakTopics: { category: CategoryCode; subcategory: string; accuracy: number }[];
+}
+
+export function computeRemainingSeconds(deadlineAtMs: number, serverNowMs: number): number {
+  return Math.max(0, Math.floor((deadlineAtMs - serverNowMs) / 1000));
+}
+
+export function isAttemptExpired(deadlineAtMs: number, serverNowMs: number, graceMs = 15000): boolean {
+  return serverNowMs > deadlineAtMs + graceMs;
+}
+
+export function getTkpWeight(answerPriv: QuestionPrivateAnswer | undefined, option: OptionLetter | ''): number {
+  if (!answerPriv || !option) return 0;
+  switch (option) {
+    case 'A': return answerPriv.weightA ?? (answerPriv.correctAnswer === 'A' ? 5 : 1);
+    case 'B': return answerPriv.weightB ?? (answerPriv.correctAnswer === 'B' ? 5 : 1);
+    case 'C': return answerPriv.weightC ?? (answerPriv.correctAnswer === 'C' ? 5 : 1);
+    case 'D': return answerPriv.weightD ?? (answerPriv.correctAnswer === 'D' ? 5 : 1);
+    case 'E': return answerPriv.weightE ?? (answerPriv.correctAnswer === 'E' ? 5 : 1);
+    default: return 0;
+  }
+}
+
+export function evaluateSkdAttempt(
+  questions: QuestionPublic[],
+  privateAnswersMap: Record<string, QuestionPrivateAnswer>,
+  userAnswers: Record<string, OptionLetter | ''>,
+  examConfig: Pick<ExamConfig, 'passingGradeTwk' | 'passingGradeTiu' | 'passingGradeTkp'>
+): SkdScoreSummary {
+  let twkScore = 0;
+  let tiuScore = 0;
+  let tkpScore = 0;
+  let twkCorrect = 0;
+  let twkWrong = 0;
+  let tiuCorrect = 0;
+  let tiuWrong = 0;
+  let unansweredCount = 0;
+
+  const tkpWeightBreakdown: Record<string, number> = {
+    '5': 0,
+    '4': 0,
+    '3': 0,
+    '2': 0,
+    '1': 0,
+    '0': 0,
+  };
+
+  const topicStats: Record<string, { category: CategoryCode; earned: number; maxPossible: number }> = {};
+
+  for (const q of questions) {
+    const selected = userAnswers[q.id] || '';
+    const priv = privateAnswersMap[q.id];
+    const topicKey = `${q.category}::${q.subcategory}`;
+    if (!topicStats[topicKey]) {
+      topicStats[topicKey] = { category: q.category, earned: 0, maxPossible: 0 };
+    }
+    topicStats[topicKey].maxPossible += 5;
+
+    if (!selected) {
+      unansweredCount += 1;
+      if (q.category === 'TKP') {
+        tkpWeightBreakdown['0'] += 1;
+      }
+      continue;
+    }
+
+    if (q.category === 'TWK') {
+      if (priv && selected === priv.correctAnswer) {
+        twkScore += 5;
+        twkCorrect += 1;
+        topicStats[topicKey].earned += 5;
+      } else {
+        twkWrong += 1;
+      }
+    } else if (q.category === 'TIU') {
+      if (priv && selected === priv.correctAnswer) {
+        tiuScore += 5;
+        tiuCorrect += 1;
+        topicStats[topicKey].earned += 5;
+      } else {
+        tiuWrong += 1;
+      }
+    } else if (q.category === 'TKP') {
+      const weight = getTkpWeight(priv, selected);
+      tkpScore += weight;
+      topicStats[topicKey].earned += weight;
+      const key = String(Math.min(5, Math.max(0, weight)));
+      tkpWeightBreakdown[key] = (tkpWeightBreakdown[key] || 0) + 1;
+    }
+  }
+
+  const passingGradeTwk = examConfig.passingGradeTwk ?? 65;
+  const passingGradeTiu = examConfig.passingGradeTiu ?? 80;
+  const passingGradeTkp = examConfig.passingGradeTkp ?? 166;
+
+  const passedTwk = twkScore >= passingGradeTwk;
+  const passedTiu = tiuScore >= passingGradeTiu;
+  const passedTkp = tkpScore >= passingGradeTkp;
+  const passedPassingGrade = passedTwk && passedTiu && passedTkp;
+  const totalScore = twkScore + tiuScore + tkpScore;
+
+  const weakTopics = Object.entries(topicStats)
+    .map(([key, stat]) => {
+      const [, subcategory] = key.split('::');
+      const accuracy = stat.maxPossible > 0 ? Math.round((stat.earned / stat.maxPossible) * 100) : 0;
+      return { category: stat.category, subcategory, accuracy };
+    })
+    .filter((t) => t.accuracy < 70)
+    .sort((a, b) => a.accuracy - b.accuracy)
+    .slice(0, 6);
+
+  return {
+    twkScore,
+    tiuScore,
+    tkpScore,
+    totalScore,
+    passingGradeTwk,
+    passingGradeTiu,
+    passingGradeTkp,
+    passedTwk,
+    passedTiu,
+    passedTkp,
+    passedPassingGrade,
+    twkCorrect,
+    twkWrong,
+    tiuCorrect,
+    tiuWrong,
+    unansweredCount,
+    tkpWeightBreakdown,
+    weakTopics,
+  };
+}
+
+export function sortLeaderboardEntries(entries: LeaderboardEntry[]): LeaderboardEntry[] {
+  return [...entries].sort((a, b) => {
+    if (b.totalScore !== a.totalScore) return b.totalScore - a.totalScore;
+    if (a.durationSeconds !== b.durationSeconds) return a.durationSeconds - b.durationSeconds;
+    const aTime = typeof a.completedAt === 'number' ? a.completedAt : (a.completedAt?.seconds ?? 0);
+    const bTime = typeof b.completedAt === 'number' ? b.completedAt : (b.completedAt?.seconds ?? 0);
+    return aTime - bTime;
+  });
+}
+
+export function calculateVoucherDiscount(
+  basePrice: number,
+  voucher: { type: 'nominal' | 'percentage' | 'free_package'; value: number; minTransaction: number }
+): { discountAmount: number; finalPrice: number } {
+  if (basePrice < voucher.minTransaction) {
+    return { discountAmount: 0, finalPrice: basePrice };
+  }
+  if (voucher.type === 'free_package') {
+    return { discountAmount: basePrice, finalPrice: 0 };
+  }
+  if (voucher.type === 'percentage') {
+    const pct = Math.min(100, Math.max(0, voucher.value));
+    const discountAmount = Math.round((basePrice * pct) / 100);
+    return { discountAmount, finalPrice: Math.max(0, basePrice - discountAmount) };
+  }
+  const discountAmount = Math.min(basePrice, Math.max(0, voucher.value));
+  return { discountAmount, finalPrice: Math.max(0, basePrice - discountAmount) };
+}

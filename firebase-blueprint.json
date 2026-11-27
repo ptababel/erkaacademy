@@ -1,0 +1,433 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile containing PII isolated from public leaderboards.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "whatsapp": { "type": "string", "maxLength": 30 },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastLoginAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "email", "status", "createdAt", "lastLoginAt"]
+    },
+    "UserRole": {
+      "title": "UserRole",
+      "description": "Authoritative RBAC role record managed strictly by Super Admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["USER", "ADMIN", "SUPER_ADMIN"] },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["uid", "role", "updatedAt"]
+    },
+    "Package": {
+      "title": "Package",
+      "description": "Try out package available for one-time purchase.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "subtitle": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "examCountLabel": { "type": "string", "maxLength": 40 },
+        "normalPrice": { "type": "number" },
+        "promoPrice": { "type": "number" },
+        "tryOutIds": { "type": "array" },
+        "bonusList": { "type": "array" },
+        "maxAttempts": { "type": "number" },
+        "isLifetime": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "isFeatured": { "type": "boolean" },
+        "promoLabel": { "type": "string", "maxLength": 60 },
+        "orderIndex": { "type": "number" },
+        "thumbnailUrl": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "normalPrice", "promoPrice", "isLifetime", "isActive"]
+    },
+    "Exam": {
+      "title": "Exam",
+      "description": "CAT SKD exam configuration with passing grades and question references.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "examType": { "type": "string", "enum": ["SKD_GRATIS", "SKD_FR", "SKD_REGULER"] },
+        "year": { "type": "number" },
+        "packageId": { "type": "string", "maxLength": 128 },
+        "durationMinutes": { "type": "number" },
+        "totalQuestions": { "type": "number" },
+        "passingGradeTwk": { "type": "number" },
+        "passingGradeTiu": { "type": "number" },
+        "passingGradeTkp": { "type": "number" },
+        "isFree": { "type": "boolean" },
+        "maxAttempts": { "type": "number" },
+        "allowDiscussion": { "type": "boolean" },
+        "shuffleQuestions": { "type": "boolean" },
+        "shuffleOptions": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["draft", "published"] },
+        "version": { "type": "number" }
+      },
+      "required": ["id", "title", "examType", "durationMinutes", "totalQuestions", "status", "version"]
+    },
+    "ExamVersion": {
+      "title": "ExamVersion",
+      "description": "Immutable snapshot of an exam's question list for historical integrity.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "examId": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" },
+        "questionIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "examId", "version", "questionIds"]
+    },
+    "QuestionPublic": {
+      "title": "QuestionPublic",
+      "description": "Public question stem and options without private answer keys.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["TWK", "TIU", "TKP"] },
+        "subcategory": { "type": "string", "maxLength": 100 },
+        "prompt": { "type": "string", "minLength": 5, "maxLength": 4000 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "optionA": { "type": "string", "maxLength": 1000 },
+        "optionB": { "type": "string", "maxLength": 1000 },
+        "optionC": { "type": "string", "maxLength": 1000 },
+        "optionD": { "type": "string", "maxLength": 1000 },
+        "optionE": { "type": "string", "maxLength": 1000 },
+        "difficulty": { "type": "string", "enum": ["Mudah", "Sedang", "Sulit"] },
+        "tags": { "type": "array" },
+        "status": { "type": "string", "enum": ["draft", "published", "archived"] },
+        "isFreeDrilling": { "type": "boolean" }
+      },
+      "required": ["id", "category", "subcategory", "prompt", "optionA", "optionB", "optionC", "optionD", "optionE", "status"]
+    },
+    "QuestionAnswerPrivate": {
+      "title": "QuestionAnswerPrivate",
+      "description": "Separated private answer keys, TKP weights, and explanations.",
+      "type": "object",
+      "properties": {
+        "questionId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "enum": ["TWK", "TIU", "TKP"] },
+        "correctAnswer": { "type": "string", "enum": ["A", "B", "C", "D", "E"] },
+        "weightA": { "type": "number" },
+        "weightB": { "type": "number" },
+        "weightC": { "type": "number" },
+        "weightD": { "type": "number" },
+        "weightE": { "type": "number" },
+        "explanation": { "type": "string", "maxLength": 5000 },
+        "quickTip": { "type": "string", "maxLength": 1000 },
+        "reference": { "type": "string", "maxLength": 500 },
+        "isFreeDrilling": { "type": "boolean" },
+        "examId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["questionId", "category", "correctAnswer", "explanation"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "SKD exam category configuration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "code": { "type": "string", "enum": ["TWK", "TIU", "TKP"] },
+        "name": { "type": "string", "maxLength": 120 },
+        "subcategories": { "type": "array" },
+        "defaultQuestionCount": { "type": "number" },
+        "defaultPassingGrade": { "type": "number" }
+      },
+      "required": ["id", "code", "name"]
+    },
+    "UserEntitlement": {
+      "title": "UserEntitlement",
+      "description": "Owned package access entitlement granted atomically upon verified payment.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "packageId": { "type": "string", "maxLength": 128 },
+        "packageTitle": { "type": "string", "maxLength": 160 },
+        "examIds": { "type": "array" },
+        "isLifetime": { "type": "boolean" },
+        "maxAttempts": { "type": "number" },
+        "transactionId": { "type": "string", "maxLength": 128 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "packageId", "isLifetime", "grantedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "One-time package purchase invoice and verification status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "invoiceCode": { "type": "string", "maxLength": 40 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "userEmail": { "type": "string", "maxLength": 160 },
+        "packageId": { "type": "string", "maxLength": 128 },
+        "packageTitle": { "type": "string", "maxLength": 160 },
+        "basePrice": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "voucherCode": { "type": "string", "maxLength": 40 },
+        "finalPrice": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["TRANSFER_BANK", "QRIS", "GATEWAY", "FREE_VOUCHER"] },
+        "status": { "type": "string", "enum": ["Pending Payment", "Waiting Verification", "Paid", "Rejected", "Expired", "Refunded"] },
+        "paymentProofId": { "type": "string", "maxLength": 128 },
+        "rejectionReason": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "invoiceCode", "userId", "packageId", "finalPrice", "status", "createdAt", "updatedAt"]
+    },
+    "PaymentProof": {
+      "title": "PaymentProof",
+      "description": "Uploaded transfer/QRIS receipt linked to a transaction.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "transactionId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "imageUrl": { "type": "string", "maxLength": 2000 },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "bankName": { "type": "string", "maxLength": 80 },
+        "transferAmount": { "type": "number" },
+        "uploadedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "transactionId", "userId", "imageUrl", "senderName", "uploadedAt"]
+    },
+    "ExamAttempt": {
+      "title": "ExamAttempt",
+      "description": "Active or completed CAT exam attempt with server deadline.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "examId": { "type": "string", "maxLength": 128 },
+        "examTitle": { "type": "string", "maxLength": 160 },
+        "examVersion": { "type": "number" },
+        "status": { "type": "string", "enum": ["in_progress", "completed", "expired"] },
+        "startedAtMs": { "type": "number" },
+        "deadlineAtMs": { "type": "number" },
+        "submittedAtMs": { "type": "number" },
+        "currentIndex": { "type": "number" },
+        "answeredCount": { "type": "number" },
+        "answers": { "type": "object" },
+        "flaggedIds": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "examId", "status", "startedAtMs", "deadlineAtMs", "updatedAt"]
+    },
+    "ExamAnswer": {
+      "title": "ExamAnswer",
+      "description": "Per-question answer audit record for an exam attempt.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "attemptId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "questionId": { "type": "string", "maxLength": 128 },
+        "selectedOption": { "type": "string", "maxLength": 4 },
+        "isFlagged": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "attemptId", "userId", "questionId", "updatedAt"]
+    },
+    "ExamResult": {
+      "title": "ExamResult",
+      "description": "Immutable scored exam result after completion.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "attemptId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "examId": { "type": "string", "maxLength": 128 },
+        "examTitle": { "type": "string", "maxLength": 160 },
+        "twkScore": { "type": "number" },
+        "tiuScore": { "type": "number" },
+        "tkpScore": { "type": "number" },
+        "totalScore": { "type": "number" },
+        "passedPassingGrade": { "type": "boolean" },
+        "durationSeconds": { "type": "number" },
+        "isFirstValidAttempt": { "type": "boolean" },
+        "completedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "attemptId", "userId", "examId", "twkScore", "tiuScore", "tkpScore", "totalScore", "completedAt"]
+    },
+    "UserCompletedExam": {
+      "title": "UserCompletedExam",
+      "description": "Access gate document proving a user has completed an exam.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "examId": { "type": "string", "maxLength": 128 },
+        "attemptId": { "type": "string", "maxLength": 128 },
+        "completedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "examId", "attemptId", "completedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public leaderboard entry without PII.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "examId": { "type": "string", "maxLength": 128 },
+        "examTitle": { "type": "string", "maxLength": 160 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "twkScore": { "type": "number" },
+        "tiuScore": { "type": "number" },
+        "tkpScore": { "type": "number" },
+        "totalScore": { "type": "number" },
+        "durationSeconds": { "type": "number" },
+        "completedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "examId", "userId", "displayName", "twkScore", "tiuScore", "tkpScore", "totalScore", "durationSeconds", "completedAt"]
+    },
+    "Voucher": {
+      "title": "Voucher",
+      "description": "Promotional discount or free-access voucher.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 40 },
+        "type": { "type": "string", "enum": ["nominal", "percentage", "free_package"] },
+        "value": { "type": "number" },
+        "maxQuota": { "type": "number" },
+        "usedCount": { "type": "number" },
+        "maxPerUser": { "type": "number" },
+        "minTransaction": { "type": "number" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["id", "code", "type", "value", "isActive"]
+    },
+    "VoucherRedemption": {
+      "title": "VoucherRedemption",
+      "description": "Record of voucher usage per user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "voucherId": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 40 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "transactionId": { "type": "string", "maxLength": 128 },
+        "redeemedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "voucherId", "userId", "transactionId", "redeemedAt"]
+    },
+    "Bookmark": {
+      "title": "Bookmark",
+      "description": "Participant bookmarked or favorite drilling question.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "questionId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "enum": ["TWK", "TIU", "TKP"] },
+        "isFavorite": { "type": "boolean" },
+        "wasWrong": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "questionId", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app notification for user or admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "targetRole": { "type": "string", "enum": ["USER", "ADMIN"] },
+        "targetUserId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 500 },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "targetRole", "title", "message", "isRead", "createdAt"]
+    },
+    "Testimonial": {
+      "title": "Testimonial",
+      "description": "Admin-managed participant testimonial.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 100 },
+        "roleLabel": { "type": "string", "maxLength": 120 },
+        "quote": { "type": "string", "maxLength": 600 },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorName", "roleLabel", "quote", "isPublished"]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Dynamic platform configuration managed by Super Admin.",
+      "type": "object",
+      "properties": {
+        "appName": { "type": "string", "maxLength": 80 },
+        "tagline": { "type": "string", "maxLength": 200 },
+        "whatsappNumber": { "type": "string", "maxLength": 30 },
+        "bankName": { "type": "string", "maxLength": 80 },
+        "bankAccountNumber": { "type": "string", "maxLength": 60 },
+        "bankAccountHolder": { "type": "string", "maxLength": 120 },
+        "qrisImageUrl": { "type": "string", "maxLength": 1000 },
+        "maintenanceMode": { "type": "boolean" }
+      },
+      "required": ["appName", "tagline"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrator action audit trail.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "action": { "type": "string", "maxLength": 120 },
+        "targetCollection": { "type": "string", "maxLength": 80 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "action", "targetCollection", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Private user profiles" },
+    "/user_roles/{userId}": { "schema": { "$ref": "#/entities/UserRole" }, "description": "Authoritative RBAC roles" },
+    "/packages/{packageId}": { "schema": { "$ref": "#/entities/Package" }, "description": "Try out packages" },
+    "/exams/{examId}": { "schema": { "$ref": "#/entities/Exam" }, "description": "Try out exams" },
+    "/exam_versions/{versionId}": { "schema": { "$ref": "#/entities/ExamVersion" }, "description": "Exam question snapshots" },
+    "/questions/{questionId}": { "schema": { "$ref": "#/entities/QuestionPublic" }, "description": "Public question stems" },
+    "/question_answers_private/{questionId}": { "schema": { "$ref": "#/entities/QuestionAnswerPrivate" }, "description": "Private answer keys and explanations" },
+    "/categories/{categoryId}": { "schema": { "$ref": "#/entities/Category" }, "description": "SKD categories" },
+    "/user_entitlements/{entitlementId}": { "schema": { "$ref": "#/entities/UserEntitlement" }, "description": "Purchased package entitlements" },
+    "/transactions/{transactionId}": { "schema": { "$ref": "#/entities/Transaction" }, "description": "Payment invoices" },
+    "/payment_proofs/{proofId}": { "schema": { "$ref": "#/entities/PaymentProof" }, "description": "Uploaded payment receipts" },
+    "/exam_attempts/{attemptId}": { "schema": { "$ref": "#/entities/ExamAttempt" }, "description": "Exam sessions" },
+    "/exam_answers/{answerId}": { "schema": { "$ref": "#/entities/ExamAnswer" }, "description": "Per-question attempt answers" },
+    "/exam_results/{resultId}": { "schema": { "$ref": "#/entities/ExamResult" }, "description": "Scored exam results" },
+    "/user_completed_exams/{docId}": { "schema": { "$ref": "#/entities/UserCompletedExam" }, "description": "Completed exam markers" },
+    "/leaderboards/{entryId}": { "schema": { "$ref": "#/entities/LeaderboardEntry" }, "description": "Public rankings without PII" },
+    "/vouchers/{voucherId}": { "schema": { "$ref": "#/entities/Voucher" }, "description": "Promo vouchers" },
+    "/voucher_redemptions/{redemptionId}": { "schema": { "$ref": "#/entities/VoucherRedemption" }, "description": "Voucher redemption records" },
+    "/bookmarks/{bookmarkId}": { "schema": { "$ref": "#/entities/Bookmark" }, "description": "User question bookmarks" },
+    "/notifications/{notificationId}": { "schema": { "$ref": "#/entities/Notification" }, "description": "User and admin notifications" },
+    "/testimonials/{testimonialId}": { "schema": { "$ref": "#/entities/Testimonial" }, "description": "Admin-managed testimonials" },
+    "/app_settings/{settingId}": { "schema": { "$ref": "#/entities/AppSettings" }, "description": "Platform settings" },
+    "/audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Immutable admin audit logs" }
+  }
+}

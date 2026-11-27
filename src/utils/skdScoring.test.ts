@@ -1,0 +1,132 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  calculateVoucherDiscount,
+  computeRemainingSeconds,
+  evaluateSkdAttempt,
+  isAttemptExpired,
+  sortLeaderboardEntries,
+} from './skdScoring';
+import { validateAndNormalizeRow } from './xlsxParser';
+import type { LeaderboardEntry, QuestionPrivateAnswer, QuestionPublic } from '../types';
+
+test('evaluateSkdAttempt scores TWK (5/0), TIU (5/0), TKP (1..5/0) and passing grade accurately', () => {
+  const questions: QuestionPublic[] = [
+    {
+      id: 'q1',
+      category: 'TWK',
+      subcategory: 'Pilar Negara',
+      prompt: 'Soal TWK 1',
+      optionA: 'A', optionB: 'B', optionC: 'C', optionD: 'D', optionE: 'E',
+      difficulty: 'Mudah',
+      tags: [],
+      status: 'published',
+    },
+    {
+      id: 'q2',
+      category: 'TIU',
+      subcategory: 'Silogisme',
+      prompt: 'Soal TIU 1',
+      optionA: 'A', optionB: 'B', optionC: 'C', optionD: 'D', optionE: 'E',
+      difficulty: 'Sedang',
+      tags: [],
+      status: 'published',
+    },
+    {
+      id: 'q3',
+      category: 'TKP',
+      subcategory: 'Pelayanan Publik',
+      prompt: 'Soal TKP 1',
+      optionA: 'A', optionB: 'B', optionC: 'C', optionD: 'D', optionE: 'E',
+      difficulty: 'Sedang',
+      tags: [],
+      status: 'published',
+    },
+    {
+      id: 'q4',
+      category: 'TWK',
+      subcategory: 'Integritas',
+      prompt: 'Soal TWK 2',
+      optionA: 'A', optionB: 'B', optionC: 'C', optionD: 'D', optionE: 'E',
+      difficulty: 'Sulit',
+      tags: [],
+      status: 'published',
+    },
+  ];
+
+  const priv: Record<string, QuestionPrivateAnswer> = {
+    q1: { questionId: 'q1', category: 'TWK', correctAnswer: 'B', explanation: 'Ok' },
+    q2: { questionId: 'q2', category: 'TIU', correctAnswer: 'A', explanation: 'Ok' },
+    q3: {
+      questionId: 'q3',
+      category: 'TKP',
+      correctAnswer: 'C',
+      weightA: 2, weightB: 3, weightC: 5, weightD: 4, weightE: 1,
+      explanation: 'Ok',
+    },
+    q4: { questionId: 'q4', category: 'TWK', correctAnswer: 'D', explanation: 'Ok' },
+  };
+
+  const result = evaluateSkdAttempt(
+    questions,
+    priv,
+    { q1: 'B', q2: 'C', q3: 'D', q4: '' },
+    { passingGradeTwk: 5, passingGradeTiu: 5, passingGradeTkp: 4 }
+  );
+
+  assert.equal(result.twkScore, 5);
+  assert.equal(result.tiuScore, 0);
+  assert.equal(result.tkpScore, 4);
+  assert.equal(result.totalScore, 9);
+  assert.equal(result.twkCorrect, 1);
+  assert.equal(result.twkWrong, 0);
+  assert.equal(result.tiuCorrect, 0);
+  assert.equal(result.tiuWrong, 1);
+  assert.equal(result.unansweredCount, 1);
+  assert.equal(result.passedTwk, true);
+  assert.equal(result.passedTiu, false);
+  assert.equal(result.passedTkp, true);
+  assert.equal(result.passedPassingGrade, false);
+});
+
+test('server-deadline countdown and expiry guard cannot be bypassed', () => {
+  const deadline = 1_700_000_000_000 + 60_000;
+  assert.equal(computeRemainingSeconds(deadline, 1_700_000_000_000), 60);
+  assert.equal(computeRemainingSeconds(deadline, deadline + 5000), 0);
+  assert.equal(isAttemptExpired(deadline, deadline + 10000, 15000), false);
+  assert.equal(isAttemptExpired(deadline, deadline + 20000, 15000), true);
+});
+
+test('leaderboard sorts by highest totalScore, then fastest duration, then earlier completion', () => {
+  const entries: LeaderboardEntry[] = [
+    { id: '1', examId: 'e1', examTitle: 'E1', packageId: 'p1', userId: 'u1', displayName: 'Andi', twkScore: 100, tiuScore: 120, tkpScore: 180, totalScore: 400, durationSeconds: 3200, completedAt: 200 },
+    { id: '2', examId: 'e1', examTitle: 'E1', packageId: 'p1', userId: 'u2', displayName: 'Budi', twkScore: 100, tiuScore: 120, tkpScore: 180, totalScore: 400, durationSeconds: 2900, completedAt: 300 },
+    { id: '3', examId: 'e1', examTitle: 'E1', packageId: 'p1', userId: 'u3', displayName: 'Citra', twkScore: 110, tiuScore: 130, tkpScore: 190, totalScore: 430, durationSeconds: 4000, completedAt: 100 },
+  ];
+  const sorted = sortLeaderboardEntries(entries);
+  assert.deepEqual(sorted.map((s) => s.displayName), ['Citra', 'Budi', 'Andi']);
+});
+
+test('voucher discount calculator enforces minTransaction and percentage/nominal bounds', () => {
+  const pct = calculateVoucherDiscount(45000, { type: 'percentage', value: 20, minTransaction: 20000 });
+  assert.equal(pct.discountAmount, 9000);
+  assert.equal(pct.finalPrice, 36000);
+
+  const belowMin = calculateVoucherDiscount(10000, { type: 'nominal', value: 5000, minTransaction: 20000 });
+  assert.equal(belowMin.discountAmount, 0);
+  assert.equal(belowMin.finalPrice, 10000);
+});
+
+test('xlsx row validator catches missing fields and invalid TKP weights', () => {
+  const invalid = validateAndNormalizeRow({
+    ID: 'q_bad',
+    KATEGORI: 'TKP',
+    SUBKATEGORI: 'Profesionalisme',
+    PERTANYAAN: 'Contoh pertanyaan valid panjangnya',
+    OPSI_A: 'A', OPSI_B: 'B', OPSI_C: 'C', OPSI_D: 'D', OPSI_E: 'E',
+    KUNCI: 'Z',
+    BOBOT_A: 0, BOBOT_B: 2, BOBOT_C: 3, BOBOT_D: 4, BOBOT_E: 5,
+    PEMBAHASAN: '',
+  }, 2);
+  assert.equal(invalid.errors.length >= 3, true);
+});

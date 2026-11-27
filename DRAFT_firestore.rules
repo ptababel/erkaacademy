@@ -1,0 +1,578 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 4.1: Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 160 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isVerified() { return isSignedIn() && request.auth.token.email_verified == true; }
+    function isOwner(uid) { return isSignedIn() && request.auth.uid == uid; }
+    function isVerifiedOwner(uid) { return isVerified() && request.auth.uid == uid; }
+
+    function isBootstrappedSuperAdmin() {
+      return isVerified() && request.auth.token.email == 'ptababel@gmail.com';
+    }
+    function isSuperAdmin() {
+      return isBootstrappedSuperAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/user_roles/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/user_roles/$(request.auth.uid)).data.role == 'SUPER_ADMIN'
+      );
+    }
+    function isAdmin() {
+      return isSuperAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/user_roles/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/user_roles/$(request.auth.uid)).data.role in ['ADMIN', 'SUPER_ADMIN']
+      );
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'fullName', 'email', 'status', 'createdAt', 'lastLoginAt'])
+        && data.keys().hasOnly(['uid', 'fullName', 'email', 'photoURL', 'whatsapp', 'status', 'createdAt', 'lastLoginAt'])
+        && data.uid == userId
+        && isStr(data.fullName, 1, 120)
+        && isStr(data.email, 3, 160)
+        && (!('photoURL' in data) || isStr(data.photoURL, 0, 500))
+        && (!('whatsapp' in data) || isStr(data.whatsapp, 0, 30))
+        && data.status in ['active', 'suspended']
+        && data.createdAt is timestamp
+        && data.lastLoginAt is timestamp;
+    }
+
+    function isValidUserRole(data, userId) {
+      return data.keys().hasAll(['uid', 'role', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'role', 'updatedAt', 'updatedBy'])
+        && data.uid == userId
+        && data.role in ['USER', 'ADMIN', 'SUPER_ADMIN']
+        && data.updatedAt is timestamp
+        && (!('updatedBy' in data) || isStr(data.updatedBy, 0, 128));
+    }
+
+    function isValidPackage(data, pkgId) {
+      return data.keys().hasAll(['id', 'title', 'normalPrice', 'promoPrice', 'isLifetime', 'isActive'])
+        && data.keys().hasOnly([
+          'id', 'title', 'subtitle', 'description', 'examCountLabel',
+          'normalPrice', 'promoPrice', 'tryOutIds', 'bonusList',
+          'maxAttempts', 'validityDays', 'isLifetime', 'isActive',
+          'isFeatured', 'promoLabel', 'badgeText', 'orderIndex',
+          'thumbnailUrl', 'createdAt', 'updatedAt'
+        ])
+        && data.id == pkgId
+        && isStr(data.title, 2, 120)
+        && (!('subtitle' in data) || isStr(data.subtitle, 0, 120))
+        && (!('description' in data) || isStr(data.description, 0, 1000))
+        && (!('examCountLabel' in data) || isStr(data.examCountLabel, 0, 40))
+        && data.normalPrice is number && data.normalPrice >= 0
+        && data.promoPrice is number && data.promoPrice >= 0
+        && (!('tryOutIds' in data) || (data.tryOutIds is list && data.tryOutIds.size() <= 50))
+        && (!('bonusList' in data) || (data.bonusList is list && data.bonusList.size() <= 20))
+        && (!('maxAttempts' in data) || (data.maxAttempts is number && data.maxAttempts >= 0))
+        && data.isLifetime is bool
+        && data.isActive is bool
+        && (!('isFeatured' in data) || data.isFeatured is bool)
+        && (!('promoLabel' in data) || isStr(data.promoLabel, 0, 60))
+        && (!('badgeText' in data) || isStr(data.badgeText, 0, 60))
+        && (!('orderIndex' in data) || data.orderIndex is number)
+        && (!('thumbnailUrl' in data) || isStr(data.thumbnailUrl, 0, 500));
+    }
+
+    function isValidExam(data, examId) {
+      return data.keys().hasAll(['id', 'title', 'examType', 'durationMinutes', 'totalQuestions', 'status', 'version'])
+        && data.keys().hasOnly([
+          'id', 'title', 'description', 'thumbnailUrl', 'examType', 'year',
+          'packageId', 'questionIds', 'durationMinutes', 'totalQuestions',
+          'twkCount', 'tiuCount', 'tkpCount',
+          'passingGradeTwk', 'passingGradeTiu', 'passingGradeTkp',
+          'isFree', 'maxAttempts', 'allowDiscussion', 'shuffleQuestions',
+          'shuffleOptions', 'status', 'version', 'createdAt', 'updatedAt'
+        ])
+        && data.id == examId
+        && isStr(data.title, 2, 160)
+        && (!('description' in data) || isStr(data.description, 0, 1000))
+        && (!('thumbnailUrl' in data) || isStr(data.thumbnailUrl, 0, 500))
+        && data.examType in ['SKD_GRATIS', 'SKD_FR', 'SKD_REGULER']
+        && (!('packageId' in data) || isStr(data.packageId, 0, 128))
+        && (!('questionIds' in data) || (data.questionIds is list && data.questionIds.size() <= 150))
+        && data.durationMinutes is number && data.durationMinutes >= 5 && data.durationMinutes <= 300
+        && data.totalQuestions is number && data.totalQuestions >= 1 && data.totalQuestions <= 150
+        && data.status in ['draft', 'published']
+        && data.version is number && data.version >= 1;
+    }
+
+    function isValidQuestionPublic(data, qId) {
+      return data.keys().hasAll(['id', 'category', 'subcategory', 'prompt', 'optionA', 'optionB', 'optionC', 'optionD', 'optionE', 'status'])
+        && data.keys().hasOnly([
+          'id', 'category', 'subcategory', 'prompt', 'imageUrl', 'tableData',
+          'formulaText', 'optionA', 'optionB', 'optionC', 'optionD', 'optionE',
+          'difficulty', 'tags', 'status', 'isFreeDrilling', 'examIds',
+          'createdAt', 'updatedAt', 'createdBy'
+        ])
+        && data.id == qId
+        && data.category in ['TWK', 'TIU', 'TKP']
+        && isStr(data.subcategory, 1, 100)
+        && isStr(data.prompt, 3, 4000)
+        && (!('imageUrl' in data) || isStr(data.imageUrl, 0, 500))
+        && (!('tableData' in data) || isStr(data.tableData, 0, 4000))
+        && (!('formulaText' in data) || isStr(data.formulaText, 0, 1000))
+        && isStr(data.optionA, 1, 1000)
+        && isStr(data.optionB, 1, 1000)
+        && isStr(data.optionC, 1, 1000)
+        && isStr(data.optionD, 1, 1000)
+        && isStr(data.optionE, 1, 1000)
+        && (!('difficulty' in data) || data.difficulty in ['Mudah', 'Sedang', 'Sulit'])
+        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 15))
+        && (!('examIds' in data) || (data.examIds is list && data.examIds.size() <= 50))
+        && data.status in ['draft', 'published', 'archived'];
+    }
+
+    function isValidQuestionPrivate(data, qId) {
+      return data.keys().hasAll(['questionId', 'category', 'correctAnswer', 'explanation'])
+        && data.keys().hasOnly([
+          'questionId', 'category', 'correctAnswer',
+          'weightA', 'weightB', 'weightC', 'weightD', 'weightE',
+          'explanation', 'quickTip', 'reference', 'isFreeDrilling', 'examId', 'examIds', 'updatedAt'
+        ])
+        && data.questionId == qId
+        && data.category in ['TWK', 'TIU', 'TKP']
+        && data.correctAnswer in ['A', 'B', 'C', 'D', 'E']
+        && isStr(data.explanation, 1, 5000)
+        && (!('quickTip' in data) || isStr(data.quickTip, 0, 1000))
+        && (!('reference' in data) || isStr(data.reference, 0, 500))
+        && (!('examIds' in data) || (data.examIds is list && data.examIds.size() <= 50));
+    }
+
+    function isValidTransaction(data, txId) {
+      return data.keys().hasAll(['id', 'invoiceCode', 'userId', 'packageId', 'finalPrice', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'invoiceCode', 'userId', 'userName', 'userEmail',
+          'packageId', 'packageTitle', 'basePrice', 'discountAmount',
+          'voucherCode', 'finalPrice', 'paymentMethod', 'status',
+          'paymentProofId', 'verifiedBy', 'verifiedAt', 'rejectionReason',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == txId
+        && isStr(data.invoiceCode, 4, 40)
+        && isStr(data.userId, 1, 128)
+        && isStr(data.packageId, 1, 128)
+        && (!('userName' in data) || isStr(data.userName, 0, 120))
+        && (!('userEmail' in data) || isStr(data.userEmail, 0, 160))
+        && (!('packageTitle' in data) || isStr(data.packageTitle, 0, 160))
+        && (!('voucherCode' in data) || isStr(data.voucherCode, 0, 40))
+        && (!('paymentProofId' in data) || isStr(data.paymentProofId, 0, 128))
+        && (!('rejectionReason' in data) || isStr(data.rejectionReason, 0, 500))
+        && data.finalPrice is number && data.finalPrice >= 0
+        && data.status in ['Pending Payment', 'Waiting Verification', 'Paid', 'Rejected', 'Expired', 'Refunded']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentProof(data, proofId) {
+      return data.keys().hasAll(['id', 'transactionId', 'userId', 'imageUrl', 'senderName', 'uploadedAt'])
+        && data.keys().hasOnly(['id', 'transactionId', 'userId', 'imageUrl', 'senderName', 'bankName', 'transferAmount', 'notes', 'uploadedAt'])
+        && data.id == proofId
+        && isStr(data.transactionId, 1, 128)
+        && isStr(data.userId, 1, 128)
+        && isStr(data.imageUrl, 5, 1500000)
+        && isStr(data.senderName, 1, 120)
+        && (!('bankName' in data) || isStr(data.bankName, 0, 80))
+        && (!('notes' in data) || isStr(data.notes, 0, 500))
+        && data.uploadedAt is timestamp;
+    }
+
+    function isValidExamAttempt(data, attemptId) {
+      return data.keys().hasAll(['id', 'userId', 'examId', 'status', 'startedAtMs', 'deadlineAtMs', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'userId', 'userName', 'examId', 'examTitle', 'examVersion',
+          'packageId', 'attemptNumber', 'status', 'startedAtMs', 'deadlineAtMs',
+          'submittedAtMs', 'currentIndex', 'answeredCount', 'answers', 'flaggedIds',
+          'questionOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.id == attemptId
+        && isStr(data.userId, 1, 128)
+        && isStr(data.examId, 1, 128)
+        && (!('userName' in data) || isStr(data.userName, 0, 120))
+        && (!('examTitle' in data) || isStr(data.examTitle, 0, 160))
+        && data.status in ['in_progress', 'completed', 'expired']
+        && data.startedAtMs is number
+        && data.deadlineAtMs is number
+        && data.deadlineAtMs > data.startedAtMs
+        && (!('flaggedIds' in data) || (data.flaggedIds is list && data.flaggedIds.size() <= 150))
+        && (!('questionOrder' in data) || (data.questionOrder is list && data.questionOrder.size() <= 150))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExamAnswer(data, answerId) {
+      return data.keys().hasAll(['id', 'attemptId', 'userId', 'questionId', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'attemptId', 'userId', 'examId', 'questionId', 'selectedOption', 'isFlagged', 'updatedAt'])
+        && data.id == answerId
+        && isStr(data.attemptId, 1, 128)
+        && isStr(data.userId, 1, 128)
+        && isStr(data.questionId, 1, 128)
+        && (!('selectedOption' in data) || data.selectedOption in ['A', 'B', 'C', 'D', 'E', ''])
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExamResult(data, resultId) {
+      return data.keys().hasAll(['id', 'attemptId', 'userId', 'examId', 'twkScore', 'tiuScore', 'tkpScore', 'totalScore', 'completedAt'])
+        && data.keys().hasOnly([
+          'id', 'attemptId', 'userId', 'userName', 'examId', 'examTitle',
+          'packageId', 'attemptNumber', 'isFirstValidAttempt',
+          'twkScore', 'tiuScore', 'tkpScore', 'totalScore',
+          'passingGradeTwk', 'passingGradeTiu', 'passingGradeTkp', 'passedPassingGrade',
+          'twkCorrect', 'twkWrong', 'tiuCorrect', 'tiuWrong', 'unansweredCount',
+          'tkpWeightBreakdown', 'weakTopics', 'durationSeconds', 'completedAt', 'createdAt'
+        ])
+        && data.id == resultId
+        && isStr(data.attemptId, 1, 128)
+        && isStr(data.userId, 1, 128)
+        && isStr(data.examId, 1, 128)
+        && data.twkScore is number && data.twkScore >= 0 && data.twkScore <= 250
+        && data.tiuScore is number && data.tiuScore >= 0 && data.tiuScore <= 250
+        && data.tkpScore is number && data.tkpScore >= 0 && data.tkpScore <= 300
+        && data.totalScore is number && data.totalScore >= 0 && data.totalScore <= 600
+        && (!('weakTopics' in data) || (data.weakTopics is list && data.weakTopics.size() <= 30))
+        && data.completedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data, entryId) {
+      return data.keys().hasAll(['id', 'examId', 'userId', 'displayName', 'twkScore', 'tiuScore', 'tkpScore', 'totalScore', 'durationSeconds', 'completedAt'])
+        && data.keys().hasOnly([
+          'id', 'examId', 'examTitle', 'packageId', 'userId', 'displayName',
+          'twkScore', 'tiuScore', 'tkpScore', 'totalScore', 'durationSeconds',
+          'completedAt', 'createdAt'
+        ])
+        && data.id == entryId
+        && isStr(data.examId, 1, 128)
+        && isStr(data.userId, 1, 128)
+        && isStr(data.displayName, 1, 80)
+        && data.twkScore is number && data.twkScore >= 0 && data.twkScore <= 250
+        && data.tiuScore is number && data.tiuScore >= 0 && data.tiuScore <= 250
+        && data.tkpScore is number && data.tkpScore >= 0 && data.tkpScore <= 300
+        && data.totalScore is number && data.totalScore >= 0 && data.totalScore <= 600
+        && data.durationSeconds is number && data.durationSeconds >= 0
+        && data.completedAt is timestamp;
+    }
+
+    function isValidBookmark(data, bId) {
+      return data.keys().hasAll(['id', 'userId', 'questionId', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'questionId', 'category', 'subcategory', 'note', 'isFavorite', 'wasWrong', 'updatedAt'])
+        && data.id == bId
+        && isStr(data.userId, 1, 128)
+        && isStr(data.questionId, 1, 128)
+        && (!('note' in data) || isStr(data.note, 0, 500))
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Startup connectivity check document
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // 1. users (PII isolated)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().lastLoginAt == request.time;
+      allow update: if isValidId(userId) && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() || (
+            isOwner(userId)
+            && incoming().status == existing().status
+            && incoming().email == existing().email
+            && incoming().lastLoginAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'photoURL', 'whatsapp', 'lastLoginAt'])
+          )
+        );
+      allow delete: if isSuperAdmin();
+    }
+
+    // 2. user_roles (Strict RBAC: users can ONLY read their own role; only SUPER_ADMIN can write)
+    match /user_roles/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isValidUserRole(incoming(), userId)
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() || (
+            isOwner(userId) && incoming().role == 'USER'
+          )
+        );
+      allow update: if isValidId(userId) && isSuperAdmin()
+        && isValidUserRole(incoming(), userId)
+        && incoming().updatedAt == request.time;
+      allow delete: if isSuperAdmin();
+    }
+
+    // 3. packages (Public catalog read, Admin write)
+    match /packages/{packageId} {
+      allow get: if isValidId(packageId);
+      allow list: if resource.data.isActive == true || isAdmin();
+      allow create, update: if isValidId(packageId) && isAdmin() && isValidPackage(incoming(), packageId);
+      allow delete: if isSuperAdmin();
+    }
+
+    // 4. exams (Published exams readable by signed-in users or free exams publicly, Admin write)
+    match /exams/{examId} {
+      allow get: if isValidId(examId) && (resource.data.status == 'published' || isAdmin());
+      allow list: if resource.data.status == 'published' || isAdmin();
+      allow create, update: if isValidId(examId) && isAdmin() && isValidExam(incoming(), examId);
+      allow delete: if isSuperAdmin();
+    }
+
+    // 5. exam_versions (Immutable question snapshots)
+    match /exam_versions/{versionId} {
+      allow get: if isValidId(versionId) && isSignedIn();
+      allow list: if isAdmin();
+      allow create: if isValidId(versionId) && isAdmin();
+      allow update, delete: if false;
+    }
+
+    // 6. questions (Public stems without answers)
+    match /questions/{questionId} {
+      allow get: if isValidId(questionId) && (resource.data.status == 'published' || isAdmin());
+      allow list: if resource.data.status == 'published' || isAdmin();
+      allow create, update: if isValidId(questionId) && isAdmin() && isValidQuestionPublic(incoming(), questionId);
+      allow delete: if isSuperAdmin();
+    }
+
+    // 7. question_answers_private (Strictly separated! No reading before exam completion unless free drilling or Admin)
+    match /question_answers_private/{questionId} {
+      allow get: if isValidId(questionId) && (
+        isAdmin() ||
+        resource.data.isFreeDrilling == true ||
+        (isSignedIn() && ('examId' in resource.data) && exists(/databases/$(database)/documents/user_completed_exams/$(request.auth.uid + '_' + resource.data.examId)))
+      );
+      allow list: if isAdmin() || resource.data.isFreeDrilling == true;
+      allow create, update: if isValidId(questionId) && isAdmin() && isValidQuestionPrivate(incoming(), questionId);
+      allow delete: if isSuperAdmin();
+    }
+
+    // 8. categories
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // 9. user_entitlements (Granted ONLY by Admin, or strictly verified free Rp0 package claim)
+    match /user_entitlements/{entitlementId} {
+      allow get: if isValidId(entitlementId) && isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(entitlementId) && (
+        isAdmin() || (
+          isVerified()
+          && incoming().userId == request.auth.uid
+          && incoming().packageId == 'pkg_gratis'
+          && entitlementId == (request.auth.uid + '_pkg_gratis')
+          && exists(/databases/$(database)/documents/packages/pkg_gratis)
+          && get(/databases/$(database)/documents/packages/pkg_gratis).data.promoPrice == 0
+        )
+      );
+      allow update: if isAdmin();
+      allow delete: if isSuperAdmin();
+    }
+
+    // 10. transactions
+    match /transactions/{transactionId} {
+      allow get: if isValidId(transactionId) && isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(transactionId) && isVerified()
+        && isValidTransaction(incoming(), transactionId)
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'Pending Payment'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/packages/$(incoming().packageId));
+      allow update: if isValidId(transactionId) && isValidTransaction(incoming(), transactionId)
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().packageId == existing().packageId
+        && incoming().finalPrice == existing().finalPrice
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isVerifiedOwner(existing().userId)
+            && existing().status == 'Pending Payment'
+            && incoming().status == 'Waiting Verification'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentProofId', 'paymentMethod', 'updatedAt'])
+          )
+        );
+      allow delete: if isSuperAdmin();
+    }
+
+    // 11. payment_proofs
+    match /payment_proofs/{proofId} {
+      allow get: if isValidId(proofId) && isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(proofId) && isVerified()
+        && isValidPaymentProof(incoming(), proofId)
+        && incoming().userId == request.auth.uid
+        && incoming().uploadedAt == request.time
+        && exists(/databases/$(database)/documents/transactions/$(incoming().transactionId));
+      allow update, delete: if isAdmin();
+    }
+
+    // 12. exam_attempts (Terminal state lock after completed)
+    match /exam_attempts/{attemptId} {
+      allow get: if isValidId(attemptId) && isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(attemptId) && isVerified()
+        && isValidExamAttempt(incoming(), attemptId)
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'in_progress'
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/exams/$(incoming().examId));
+      allow update: if isValidId(attemptId) && isValidExamAttempt(incoming(), attemptId)
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().examId == existing().examId
+        && incoming().startedAtMs == existing().startedAtMs
+        && incoming().deadlineAtMs == existing().deadlineAtMs
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isVerifiedOwner(existing().userId)
+            && existing().status == 'in_progress'
+            && incoming().status in ['in_progress', 'completed', 'expired']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'submittedAtMs', 'currentIndex', 'answeredCount', 'answers', 'flaggedIds', 'updatedAt'])
+          )
+        );
+      allow delete: if isSuperAdmin();
+    }
+
+    // 13. exam_answers
+    match /exam_answers/{answerId} {
+      allow get: if isValidId(answerId) && isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create, update: if isValidId(answerId) && isVerified()
+        && isValidExamAnswer(incoming(), answerId)
+        && incoming().userId == request.auth.uid
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/exam_attempts/$(incoming().attemptId))
+        && get(/databases/$(database)/documents/exam_attempts/$(incoming().attemptId)).data.status == 'in_progress';
+      allow delete: if isSuperAdmin();
+    }
+
+    // 14. exam_results (Immutable after creation)
+    match /exam_results/{resultId} {
+      allow get: if isValidId(resultId) && isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(resultId) && isVerified()
+        && isValidExamResult(incoming(), resultId)
+        && incoming().userId == request.auth.uid
+        && incoming().completedAt == request.time
+        && exists(/databases/$(database)/documents/exam_attempts/$(incoming().attemptId))
+        && get(/databases/$(database)/documents/exam_attempts/$(incoming().attemptId)).data.userId == request.auth.uid;
+      allow update, delete: if isSuperAdmin();
+    }
+
+    // 15. user_completed_exams
+    match /user_completed_exams/{docId} {
+      allow get: if isValidId(docId) && isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified()
+        && incoming().userId == request.auth.uid
+        && docId == (request.auth.uid + '_' + incoming().examId)
+        && incoming().completedAt == request.time
+        && exists(/databases/$(database)/documents/exam_attempts/$(incoming().attemptId))
+        && get(/databases/$(database)/documents/exam_attempts/$(incoming().attemptId)).data.status == 'completed';
+      allow update, delete: if isSuperAdmin();
+    }
+
+    // 16. leaderboards (Public readable without PII)
+    match /leaderboards/{entryId} {
+      allow get: if isValidId(entryId);
+      allow list: if true;
+      allow create: if isValidId(entryId) && isVerified()
+        && isValidLeaderboardEntry(incoming(), entryId)
+        && incoming().userId == request.auth.uid
+        && incoming().completedAt == request.time;
+      allow update, delete: if isAdmin();
+    }
+
+    // 17. vouchers
+    match /vouchers/{voucherId} {
+      allow get: if isValidId(voucherId) && isSignedIn();
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // 18. voucher_redemptions
+    match /voucher_redemptions/{redemptionId} {
+      allow get: if isValidId(redemptionId) && isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(redemptionId) && isVerified()
+        && incoming().userId == request.auth.uid
+        && incoming().redeemedAt == request.time;
+      allow update, delete: if isSuperAdmin();
+    }
+
+    // 19. bookmarks
+    match /bookmarks/{bookmarkId} {
+      allow get: if isValidId(bookmarkId) && isSignedIn() && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create, update: if isValidId(bookmarkId) && isVerified()
+        && isValidBookmark(incoming(), bookmarkId)
+        && incoming().userId == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(bookmarkId) && isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    // 20. notifications
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isSignedIn() && (resource.data.targetUserId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.targetUserId == request.auth.uid || isAdmin());
+      allow create: if isValidId(notificationId) && isSignedIn();
+      allow update: if isValidId(notificationId) && isSignedIn() && (resource.data.targetUserId == request.auth.uid || isAdmin());
+      allow delete: if isAdmin();
+    }
+
+    // 21. testimonials
+    match /testimonials/{testimonialId} {
+      allow get: if isValidId(testimonialId) && (resource.data.isPublished == true || isAdmin());
+      allow list: if resource.data.isPublished == true || isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // 22. app_settings
+    match /app_settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if true;
+      allow create, update, delete: if isSuperAdmin();
+    }
+
+    // 23. audit_logs (Append-only for Admin, never deleted or mutated)
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isAdmin()
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

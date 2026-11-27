@@ -1,0 +1,6 @@
+{
+  "name": "ERKA ACADEMY — CAT CPNS & Try Out SKD",
+  "description": "Platform latihan simulasi CAT CPNS SKD, soal HOTS berbasis Field Report, pembahasan lengkap, statistik nilai, dan ranking nasional. Persiapkan Dirimu, Wujudkan ASN Impianmu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
