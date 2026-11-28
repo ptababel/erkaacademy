@@ -19,6 +19,8 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const storage = getStorage(app);
+storage.maxUploadRetryTime = 6000;
+storage.maxOperationRetryTime = 6000;
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
@@ -135,8 +137,11 @@ async function compressImageToDataUrl(file: File, maxDim = 960): Promise<string>
           resolve(String(reader.result));
           return;
         }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, width, height);
         ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', 0.78));
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+        resolve(dataUrl);
       };
       img.onerror = () => reject(new Error('Gagal memproses gambar.'));
       img.src = String(reader.result);
@@ -158,11 +163,17 @@ export async function uploadImageAsset(
   try {
     const safeName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
     const storageRef = ref(storage, `${folder}/${safeName}`);
-    await uploadBytes(storageRef, file, { contentType: file.type });
-    const url = await getDownloadURL(storageRef);
+    const uploadTask = (async () => {
+      await uploadBytes(storageRef, file, { contentType: file.type });
+      return await getDownloadURL(storageRef);
+    })();
+    const timeoutTask = new Promise<never>((_, reject) => {
+      setTimeout(() => reject(new Error('Firebase Storage timeout')), 6000);
+    });
+    const url = await Promise.race([uploadTask, timeoutTask]);
     return { url, storageMode: 'firebase_storage' };
   } catch {
-    // Graceful fallback if Firebase Storage bucket rules are not yet deployed by user
+    // Graceful fallback if Firebase Storage bucket or CORS is not yet configured
     const compressedUrl = await compressImageToDataUrl(file);
     return { url: compressedUrl, storageMode: 'compressed_fallback' };
   }

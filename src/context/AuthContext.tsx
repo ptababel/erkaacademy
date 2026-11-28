@@ -114,7 +114,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       doc(db, 'app_settings', 'global'),
       (snap) => {
         if (snap.exists()) {
-          setAppSettings({ ...DEFAULT_APP_SETTINGS, ...(snap.data() as Partial<AppSettings>) });
+          const data = snap.data() as Partial<AppSettings>;
+          const resolvedQris =
+            !data.qrisImageUrl ||
+            data.qrisImageUrl === '/src/assets/images/qris_erka_sample_1795767321666.jpg'
+              ? DEFAULT_APP_SETTINGS.qrisImageUrl
+              : data.qrisImageUrl;
+          setAppSettings({
+            ...DEFAULT_APP_SETTINGS,
+            ...data,
+            qrisImageUrl: resolvedQris,
+          });
         }
       },
       () => {

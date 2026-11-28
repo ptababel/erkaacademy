@@ -354,9 +354,15 @@ export function CheckoutModal({ pkg, existingTx, onClose, onCompleted }: Checkou
               ) : (
                 <div className="text-center space-y-2">
                   <img
-                    src={appSettings.qrisImageUrl || '/src/assets/images/qris_erka_sample_1795767321666.jpg'}
+                    src={appSettings.qrisImageUrl || '/qris-erka.png'}
                     alt="QRIS Merchant ERKA ACADEMY"
                     referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      const img = e.currentTarget;
+                      if (!img.src.endsWith('/qris-erka.png')) {
+                        img.src = '/qris-erka.png';
+                      }
+                    }}
                     className="w-48 h-48 mx-auto rounded-xl border border-slate-200 object-contain bg-white"
                   />
                   <p className="text-xs text-slate-500">

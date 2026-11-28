@@ -155,6 +155,7 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
   // Settings & Testimonials forms
   const [settingsDraft, setSettingsDraft] = useState<AppSettings>(appSettings);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [uploadingQris, setUploadingQris] = useState(false);
   const [newTesti, setNewTesti] = useState({ authorName: '', roleLabel: '', quote: '' });
 
   useEffect(() => {
@@ -738,6 +739,8 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
       await writeAudit('UPDATE_SETTINGS', 'app_settings', 'global', 'Memperbarui konfigurasi website dinamis');
       showToast('Pengaturan website berhasil disimpan permanen.', 'success');
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menyimpan pengaturan website.';
+      showToast(`Gagal menyimpan: ${msg}`, 'error');
       handleFirestoreError(err, OperationType.WRITE, 'app_settings/global');
     } finally {
       setSavingSettings(false);
@@ -1828,20 +1831,102 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                       className="w-full px-3 py-2 rounded-xl border border-slate-300"
                     />
                   </div>
-                  <div className="sm:col-span-2">
-                    <label className="block font-bold mb-1">Unggah Gambar QRIS Merchant</label>
-                    <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp"
-                      onChange={async (e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        const res = await uploadImageAsset(file, 'branding');
-                        setSettingsDraft({ ...settingsDraft, qrisImageUrl: res.url });
-                        showToast('Gambar QRIS siap disimpan.', 'info');
-                      }}
-                      className="text-xs"
-                    />
+                  <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+                    <label className="block font-bold text-[#0F172A]">
+                      Gambar QRIS Merchant
+                    </label>
+                    <div className="flex flex-col sm:flex-row items-start gap-4">
+                      <div className="w-32 h-32 rounded-xl border border-slate-200 bg-white p-1.5 flex items-center justify-center shrink-0 overflow-hidden">
+                        <img
+                          src={settingsDraft.qrisImageUrl || '/qris-erka.png'}
+                          alt="Preview QRIS"
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            const img = e.currentTarget;
+                            if (!img.src.endsWith('/qris-erka.png')) {
+                              img.src = '/qris-erka.png';
+                            }
+                          }}
+                          className="w-full h-full object-contain"
+                        />
+                      </div>
+                      <div className="flex-1 w-full space-y-2.5">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Unggah File Gambar QRIS (JPG, PNG, WEBP maks. 5 MB)
+                          </label>
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            disabled={uploadingQris}
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              if (!file) return;
+                              setUploadingQris(true);
+                              try {
+                                const res = await uploadImageAsset(file, 'branding');
+                                setSettingsDraft((prev) => ({ ...prev, qrisImageUrl: res.url }));
+                                showToast(
+                                  'Preview QRIS diperbarui. Klik "Simpan Pengaturan Website" untuk menerapkan.',
+                                  'info'
+                                );
+                              } catch (err) {
+                                showToast(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Gagal memproses gambar QRIS.',
+                                  'error'
+                                );
+                              } finally {
+                                setUploadingQris(false);
+                                e.target.value = '';
+                              }
+                            }}
+                            className="text-xs block w-full"
+                          />
+                          {uploadingQris && (
+                            <p className="text-[11px] font-semibold text-[#2563EB] mt-1">
+                              Sedang memproses gambar QRIS...
+                            </p>
+                          )}
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Atau Masukkan URL / Path Gambar QRIS (contoh: /qris-erka.png)
+                          </label>
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <input
+                              type="text"
+                              value={settingsDraft.qrisImageUrl}
+                              onChange={(e) =>
+                                setSettingsDraft((prev) => ({
+                                  ...prev,
+                                  qrisImageUrl: e.target.value,
+                                }))
+                              }
+                              placeholder="/qris-erka.png atau https://..."
+                              className="flex-1 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSettingsDraft((prev) => ({
+                                  ...prev,
+                                  qrisImageUrl: '/qris-erka.png',
+                                }));
+                                showToast(
+                                  'QRIS direset ke /qris-erka.png. Klik "Simpan Pengaturan Website" untuk menyimpan.',
+                                  'info'
+                                );
+                              }}
+                              className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-[11px] font-bold text-slate-700 hover:bg-slate-100 shrink-0"
+                            >
+                              Gunakan Default (/qris-erka.png)
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
                 <label className="flex items-center gap-2 text-xs font-semibold">
@@ -1856,10 +1941,14 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                 </label>
                 <button
                   type="submit"
-                  disabled={savingSettings}
-                  className="px-5 py-2.5 rounded-xl bg-[#2563EB] text-white text-xs font-bold"
+                  disabled={savingSettings || uploadingQris}
+                  className="px-5 py-2.5 rounded-xl bg-[#2563EB] text-white text-xs font-bold disabled:opacity-50"
                 >
-                  {savingSettings ? 'Menyimpan...' : 'Simpan Pengaturan Website'}
+                  {uploadingQris
+                    ? 'Memproses QRIS...'
+                    : savingSettings
+                      ? 'Menyimpan...'
+                      : 'Simpan Pengaturan Website'}
                 </button>
               </form>
 
