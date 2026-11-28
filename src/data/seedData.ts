@@ -25,7 +25,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   bankName: 'Bank BCA',
   bankAccountNumber: '8820192837',
   bankAccountHolder: 'ERKA ACADEMY INDONESIA',
-  qrisImageUrl: '/src/assets/images/qris_erka_sample_1795767321666.jpg',
+  qrisImageUrl: '/src/assets/images/qris-erka.png',
   footerText: '© 2026 ERKA ACADEMY — Platform Latihan Mandiri CAT CPNS & Try Out SKD. Bukan aplikasi resmi pemerintah atau BKN.',
   instagramUrl: 'https://instagram.com',
   youtubeUrl: 'https://youtube.com',
