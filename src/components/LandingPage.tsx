@@ -315,13 +315,13 @@ export function LandingPage({
             </div>
           </div>
 
-          <div className="lg:col-span-5">
-            <div className="relative h-64 sm:h-80 lg:h-full min-h-[280px] rounded-2xl overflow-hidden border border-slate-200 bg-slate-100">
+          <div className="lg:col-span-5 flex items-center">
+            <div className="relative w-full aspect-[16/9] rounded-2xl overflow-hidden border border-slate-200 bg-white shadow-sm">
               <img
-                src="/src/assets/images/hero_erka_academy_1795767321763.jpg"
-                alt="Peserta belajar simulasi CAT CPNS di ERKA ACADEMY"
+                src="/assets/aistudio/Friendly_Group_Portrait_in_Blue_Batik_Uniforms_6b067d37.png"
+                alt="Peserta persiapan seleksi ASN di ERKA ACADEMY"
                 referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
+                className="w-full h-full object-contain object-bottom"
               />
             </div>
           </div>
