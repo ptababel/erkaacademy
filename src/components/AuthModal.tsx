@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowRight, KeyRound, Mail, Phone, User as UserIcon, X } from 'lucide-react';
+import { KeyRound, Mail, Phone, User as UserIcon, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from './Toast';
 
@@ -7,14 +7,12 @@ interface AuthModalProps {
   open: boolean;
   initialMode?: 'login' | 'register' | 'reset';
   onClose: () => void;
-  onStartDemoExam?: () => void;
 }
 
 export function AuthModal({
   open,
   initialMode = 'login',
   onClose,
-  onStartDemoExam,
 }: AuthModalProps) {
   const { loginWithGoogle, loginWithEmail, registerWithEmail, sendResetPassword } = useAuth();
   const { showToast } = useToast();
@@ -48,6 +46,9 @@ export function AuthModal({
     }
     if (msg.includes('auth/popup-closed-by-user')) {
       return 'Jendela masuk Google ditutup sebelum selesai.';
+    }
+    if (msg.includes('auth/unauthorized-domain')) {
+      return 'Domain website ini belum ditambahkan ke Authorized Domains pada Firebase Console (Authentication → Settings → Authorized domains).';
     }
     return msg;
   };
@@ -326,21 +327,6 @@ export function AuthModal({
           <span className="text-[11px] text-slate-400">Role default: USER</span>
         </div>
 
-        {onStartDemoExam && (
-          <div className="mt-5 pt-4 border-t border-slate-200">
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onStartDemoExam();
-              }}
-              className="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0F172A] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
-            >
-              Coba Simulasi CAT Gratis (Preview Tamu 110 Soal)
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
       </div>
     </div>
   );

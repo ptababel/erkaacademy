@@ -39,7 +39,7 @@ function getInitialViewFromLocation(): { view: AppView; autostart: boolean } {
   if (typeof window === 'undefined') return { view: 'landing', autostart: false };
   const params = new URLSearchParams(window.location.search);
   if (params.get('autostart') === '1') {
-    return { view: 'exam', autostart: true };
+    return { view: 'landing', autostart: true };
   }
   const path = window.location.pathname;
   if (path.startsWith('/admin')) return { view: 'admin', autostart: false };
@@ -62,10 +62,8 @@ function AppRouter() {
 
   const initialLoc = getInitialViewFromLocation();
   const [view, setView] = useState<AppView>(initialLoc.view);
-  const [activeExam, setActiveExam] = useState<ExamConfig | null>(
-    initialLoc.autostart ? DEFAULT_EXAMS[0] : null
-  );
-  const [isDemoExam, setIsDemoExam] = useState<boolean>(initialLoc.autostart);
+  const [activeExam, setActiveExam] = useState<ExamConfig | null>(null);
+  const [isDemoExam, setIsDemoExam] = useState<boolean>(false);
   const [completedPayload, setCompletedPayload] = useState<CompletedExamPayload | null>(null);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -74,6 +72,7 @@ function AppRouter() {
   const [checkoutPkg, setCheckoutPkg] = useState<PackageItem | null>(null);
   const [checkoutTx, setCheckoutTx] = useState<TransactionItem | null>(null);
   const [pendingBuyPkg, setPendingBuyPkg] = useState<PackageItem | null>(null);
+  const [pendingStartFreeExam, setPendingStartFreeExam] = useState<boolean>(initialLoc.autostart);
 
   const navigate = useCallback((nextView: AppView, path: string) => {
     setView(nextView);
@@ -117,11 +116,21 @@ function AppRouter() {
   // Protect /dashboard and /admin routes against unauthenticated direct visits
   useEffect(() => {
     if (!authReady) return;
-    if ((view === 'dashboard' || view === 'admin') && !user) {
+    if ((view === 'dashboard' || view === 'admin' || view === 'exam') && !user) {
+      setView('landing');
       setAuthModalMode('login');
       setAuthModalOpen(true);
     }
   }, [authReady, user, view]);
+
+  // Prompt login immediately if URL had ?autostart=1 and user is not logged in
+  useEffect(() => {
+    if (!authReady) return;
+    if (pendingStartFreeExam && !user) {
+      setAuthModalMode('login');
+      setAuthModalOpen(true);
+    }
+  }, [authReady, pendingStartFreeExam, user]);
 
   const openAuthModal = (mode: 'login' | 'register' | 'reset') => {
     setAuthModalMode(mode);
@@ -130,6 +139,11 @@ function AppRouter() {
 
   const handleStartExam = useCallback(
     (exam: ExamConfig, demo = false) => {
+      if (!user) {
+        showToast('Silakan masuk atau daftar akun terlebih dahulu.', 'info');
+        openAuthModal('login');
+        return;
+      }
       if (!demo && user && !user.emailVerified) {
         showToast(
           'Silakan verifikasi email Anda terlebih dahulu sebelum memulai try out resmi.',
@@ -151,19 +165,31 @@ function AppRouter() {
     [hasExamAccess, navigate, showToast, user]
   );
 
+  // Auto-start free exam right after user logs in or registers from "Coba Try Out Gratis"
+  useEffect(() => {
+    if (user && pendingStartFreeExam) {
+      setPendingStartFreeExam(false);
+      const freeExam = exams.find((e) => e.isFree) || DEFAULT_EXAMS[0];
+      handleStartExam(freeExam, false);
+    }
+  }, [exams, handleStartExam, pendingStartFreeExam, user]);
+
   const handleTryFreeCat = useCallback(() => {
     const freeExam = exams.find((e) => e.isFree) || DEFAULT_EXAMS[0];
     if (!user) {
-      // Guest preview 110-question CAT immediately without blocking wall
-      handleStartExam(freeExam, true);
+      setPendingStartFreeExam(true);
+      showToast('Silakan masuk atau buat akun terlebih dahulu untuk mencoba Try Out Gratis.', 'info');
+      openAuthModal('login');
       return;
     }
     handleStartExam(freeExam, false);
-  }, [exams, handleStartExam, user]);
+  }, [exams, handleStartExam, showToast, user]);
 
   const handleSelectBuyPackage = (pkg: PackageItem) => {
     if (pkg.promoPrice === 0) {
       if (!user) {
+        setPendingStartFreeExam(true);
+        showToast('Silakan daftar atau masuk akun terlebih dahulu untuk memulai Try Out Gratis.', 'info');
         openAuthModal('register');
         return;
       }
@@ -277,12 +303,12 @@ function AppRouter() {
   }
 
   const renderMainView = () => {
-    if (view === 'exam' && activeExam) {
+    if (view === 'exam' && activeExam && user) {
       return (
         <CatExamInterface
           exam={activeExam}
-          isDemoMode={isDemoExam || !user}
-          onExit={() => navigate(user ? 'dashboard' : 'landing', user ? '/dashboard' : '/')}
+          isDemoMode={isDemoExam}
+          onExit={() => navigate('dashboard', '/dashboard')}
           onCompleted={(payload) => {
             setCompletedPayload(payload);
             setView('results');
@@ -372,10 +398,11 @@ function AppRouter() {
           key={authModalMode}
           open={authModalOpen}
           initialMode={authModalMode}
-          onClose={() => setAuthModalOpen(false)}
-          onStartDemoExam={() => {
-            const freeExam = exams.find((e) => e.isFree) || DEFAULT_EXAMS[0];
-            handleStartExam(freeExam, true);
+          onClose={() => {
+            setAuthModalOpen(false);
+            if (!user) {
+              setPendingStartFreeExam(false);
+            }
           }}
         />
       )}
