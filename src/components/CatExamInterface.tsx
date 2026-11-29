@@ -1,11 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
+  BookOpen,
+  CheckCircle2,
   ChevronLeft,
   Clock,
   Eraser,
   Flag,
   Grid,
+  Play,
   Send,
   WifiOff,
   X,
@@ -57,6 +61,7 @@ export function CatExamInterface({
   const { user, profile, appSettings, getIdToken } = useAuth();
   const { showToast } = useToast();
 
+  const [examStarted, setExamStarted] = useState(false);
   const [loading, setLoading] = useState(true);
   const [questions, setQuestions] = useState<QuestionPublic[]>([]);
   const [attemptId, setAttemptId] = useState<string>('');
@@ -103,8 +108,9 @@ export function CatExamInterface({
     };
   }, []);
 
-  // Initialize questions & authoritative attempt session
+  // Initialize questions & authoritative attempt session only after manual start click
   useEffect(() => {
+    if (!examStarted) return;
     let active = true;
 
     async function initSession() {
@@ -297,7 +303,7 @@ export function CatExamInterface({
     return () => {
       active = false;
     };
-  }, [exam, getIdToken, isDemoMode, onExit, profile?.fullName, showToast, user]);
+  }, [exam, examStarted, getIdToken, isDemoMode, onExit, profile?.fullName, showToast, user]);
 
   // Auto-save helper to Firestore
   const persistProgress = useCallback(
@@ -532,7 +538,7 @@ export function CatExamInterface({
 
   // Authoritative server-synced countdown timer
   useEffect(() => {
-    if (loading) return;
+    if (!examStarted || loading) return;
     const interval = setInterval(() => {
       const nowServer = Date.now() + serverOffsetMs;
       const secs = computeRemainingSeconds(deadlineAtMs, nowServer);
@@ -559,7 +565,7 @@ export function CatExamInterface({
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [deadlineAtMs, handleFinalizeExam, loading, serverOffsetMs, showToast]);
+  }, [deadlineAtMs, examStarted, handleFinalizeExam, loading, serverOffsetMs, showToast]);
 
   const currentQuestion = questions[currentIndex];
   const answeredCount = useMemo(() => Object.values(answers).filter(Boolean).length, [answers]);
@@ -603,6 +609,107 @@ export function CatExamInterface({
     if (cat === 'TIU') return 'Tes Intelegensia Umum';
     return 'Tes Karakteristik Pribadi';
   };
+
+  if (!examStarted) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-4 sm:p-6">
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm max-w-xl w-full p-6 sm:p-8 space-y-6">
+          <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-4">
+            <div className="flex items-center gap-3">
+              <img
+                src={appSettings.logoUrl || '/assets/aistudio/ERKA_Academy_Emblem_Badge_a25e44da.png'}
+                alt={`Logo ${appSettings.appName}`}
+                className="w-11 h-11 rounded-full object-cover shrink-0 border border-slate-200"
+              />
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#2563EB]">
+                  Persiapan Simulasi CAT · {appSettings.appName}
+                </p>
+                <h1 className="text-lg sm:text-xl font-extrabold text-[#0F172A] mt-0.5">
+                  {exam.title}
+                </h1>
+              </div>
+            </div>
+          </div>
+
+          {exam.description && (
+            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">{exam.description}</p>
+          )}
+
+          <div className="grid grid-cols-3 gap-3 text-center">
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="text-[11px] text-slate-500 font-medium">Jumlah Soal</div>
+              <div className="text-base sm:text-lg font-extrabold text-[#0F172A] mt-0.5 tabular-nums">
+                {exam.totalQuestions} Soal
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="text-[11px] text-slate-500 font-medium">Durasi Waktu</div>
+              <div className="text-base sm:text-lg font-extrabold text-[#2563EB] mt-0.5 tabular-nums">
+                {exam.durationMinutes} Menit
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="text-[11px] text-slate-500 font-medium">Peserta</div>
+              <div className="text-xs sm:text-sm font-bold text-[#0F172A] mt-1 truncate">
+                {profile?.fullName || user?.displayName || 'Peserta'}
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-blue-50/70 border border-blue-200 p-4 space-y-2 text-xs text-slate-700">
+            <div className="font-bold text-[#0F172A] flex items-center gap-1.5">
+              <BookOpen className="w-4 h-4 text-[#2563EB]" />
+              Petunjuk Sebelum Memulai Try Out
+            </div>
+            <ul className="space-y-1.5 pl-1">
+              <li className="flex items-start gap-2">
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#14B8A6] shrink-0 mt-0.5" />
+                <span>
+                  Komposisi soal: TWK {exam.twkCount} (PG {exam.passingGradeTwk}), TIU{' '}
+                  {exam.tiuCount} (PG {exam.passingGradeTiu}), TKP {exam.tkpCount} (PG{' '}
+                  {exam.passingGradeTkp}).
+                </span>
+              </li>
+              <li className="flex items-start gap-2">
+                <Clock className="w-3.5 h-3.5 text-[#2563EB] shrink-0 mt-0.5" />
+                <span>
+                  Timer ujian baru akan mulai berjalan setelah Anda menekan tombol{' '}
+                  <strong>Mulai Kerjakan Ujian</strong> di bawah ini.
+                </span>
+              </li>
+              <li className="flex items-start gap-2">
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#14B8A6] shrink-0 mt-0.5" />
+                <span>
+                  Jawaban tersimpan otomatis ke database dan hasil percobaan pertama yang valid
+                  dicatat ke papan peringkat nasional.
+                </span>
+              </li>
+            </ul>
+          </div>
+
+          <div className="flex flex-col-reverse sm:flex-row items-center justify-end gap-3 pt-1">
+            <button
+              type="button"
+              onClick={onExit}
+              className="w-full sm:w-auto px-5 py-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 inline-flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Kembali ke Dashboard
+            </button>
+            <button
+              type="button"
+              onClick={() => setExamStarted(true)}
+              className="w-full sm:w-auto px-6 py-3 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-sm"
+            >
+              <Play className="w-4 h-4" />
+              Mulai Kerjakan Ujian
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (loading) {
     return (
