@@ -168,6 +168,21 @@ export function sortLeaderboardEntries(entries: LeaderboardEntry[]): Leaderboard
   });
 }
 
+export function shouldUpdateLeaderboard(
+  existing: Pick<LeaderboardEntry, 'totalScore' | 'durationSeconds'> | null | undefined,
+  candidate: Pick<LeaderboardEntry, 'totalScore' | 'durationSeconds'>
+): boolean {
+  if (!existing) return true;
+  if (candidate.totalScore > existing.totalScore) return true;
+  if (
+    candidate.totalScore === existing.totalScore &&
+    candidate.durationSeconds < existing.durationSeconds
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function calculateVoucherDiscount(
   basePrice: number,
   voucher: { type: 'nominal' | 'percentage' | 'free_package'; value: number; minTransaction: number }

@@ -17,6 +17,7 @@ import {
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   query,
   serverTimestamp,
@@ -29,7 +30,11 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from './Toast';
 import { ConfirmModal } from './ConfirmModal';
 import { formatCountdown } from '../utils/formatters';
-import { computeRemainingSeconds, evaluateSkdAttempt } from '../utils/skdScoring';
+import {
+  computeRemainingSeconds,
+  evaluateSkdAttempt,
+  shouldUpdateLeaderboard,
+} from '../utils/skdScoring';
 import { SEED_QUESTIONS_110 } from '../data/seedData';
 import type {
   ExamAttempt,
@@ -402,57 +407,83 @@ export function CatExamInterface({
           updatedAt: serverTimestamp(),
         });
 
-        // 2. Create completed marker so Firestore rules unlock question_answers_private
+        // 2. Create or update completed marker so Firestore rules unlock question_answers_private
         const markerId = `${user.uid}_${exam.id}`;
-        await setDoc(
-          doc(db, 'user_completed_exams', markerId),
-          {
-            userId: user.uid,
-            examId: exam.id,
-            attemptId,
-            completedAt: serverTimestamp(),
-          },
-          { merge: true }
-        );
+        try {
+          const markerRef = doc(db, 'user_completed_exams', markerId);
+          const markerSnap = await getDoc(markerRef);
+          if (!markerSnap.exists()) {
+            await setDoc(markerRef, {
+              userId: user.uid,
+              examId: exam.id,
+              attemptId,
+              completedAt: serverTimestamp(),
+            });
+          } else {
+            await updateDoc(markerRef, {
+              attemptId,
+              completedAt: serverTimestamp(),
+            });
+          }
+        } catch {
+          // Non-fatal if marker already existed or update blocked
+        }
 
-        // 3. Server-side score calculation
-        const token = await getIdToken();
-        const verifyResp = await fetch('/api/exams/verify-submit', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            attemptId,
-            examId: exam.id,
-            startedAtMs,
-            deadlineAtMs,
-            sessionSignature,
-            answers,
-            questionIds: questions.map((q) => q.id),
-            autoSubmitted,
-          }),
-        });
-
+        // 3. Server-side score calculation (with complete private-answer fallback for static hosting)
         let summary = null;
         let finalDuration = durationSeconds;
-        if (verifyResp.ok) {
-          const verifyJson = await verifyResp.json();
-          summary = verifyJson.summary;
-          finalDuration = verifyJson.durationSeconds;
-        } else {
-          // Fallback scoring if server verify timed out after attempt lock
+        try {
+          const token = await getIdToken();
+          const verifyResp = await fetch('/api/exams/verify-submit', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              attemptId,
+              examId: exam.id,
+              startedAtMs,
+              deadlineAtMs,
+              sessionSignature,
+              answers,
+              questionIds: questions.map((q) => q.id),
+              autoSubmitted,
+            }),
+          });
+          if (verifyResp.ok) {
+            const verifyJson = await verifyResp.json();
+            summary = verifyJson.summary;
+            finalDuration = verifyJson.durationSeconds;
+          }
+        } catch {
+          // Fallback scoring handled below
+        }
+
+        if (!summary) {
           const privMap: Record<string, QuestionPrivateAnswer> = {};
           for (const s of SEED_QUESTIONS_110) {
             if (s.privateAnswer) privMap[s.id] = s.privateAnswer;
+          }
+          for (const q of questions) {
+            if (!privMap[q.id]) {
+              try {
+                const privSnap = await getDoc(doc(db, 'question_answers_private', q.id));
+                if (privSnap.exists()) {
+                  privMap[q.id] = privSnap.data() as QuestionPrivateAnswer;
+                }
+              } catch {
+                // ignore if protected
+              }
+            }
           }
           summary = evaluateSkdAttempt(questions, privMap, answers, exam);
         }
 
         const isFirstValid = attemptNumber === 1;
         const resultId = `res_${attemptId}`;
-        const displayName = profile?.fullName || user.displayName || 'Peserta SKD';
+        const rawName = profile?.fullName || user.displayName || user.email?.split('@')[0] || 'Peserta SKD';
+        const displayName = rawName.trim().slice(0, 80) || 'Peserta SKD';
 
         const finalResult: ExamResult = {
           id: resultId,
@@ -488,10 +519,25 @@ export function CatExamInterface({
           createdAt: serverTimestamp(),
         });
 
-        // 4. Write leaderboard entry ONLY on first valid attempt (without PII)
-        if (isFirstValid) {
-          const lbId = `${exam.id}_${user.uid}`;
-          await setDoc(doc(db, 'leaderboards', lbId), {
+        // 4. Create leaderboard entry if missing, or auto-update if new attempt improves score/speed
+        const lbId = `${exam.id}_${user.uid}`;
+        const lbRef = doc(db, 'leaderboards', lbId);
+        let existingLb: { totalScore: number; durationSeconds: number } | null = null;
+        try {
+          const lbSnap = await getDoc(lbRef);
+          if (lbSnap.exists()) {
+            const lbData = lbSnap.data();
+            existingLb = {
+              totalScore: Number(lbData.totalScore ?? 0),
+              durationSeconds: Number(lbData.durationSeconds ?? 0),
+            };
+          }
+        } catch {
+          existingLb = null;
+        }
+
+        if (!existingLb) {
+          await setDoc(lbRef, {
             id: lbId,
             examId: exam.id,
             examTitle: exam.title,
@@ -505,6 +551,22 @@ export function CatExamInterface({
             durationSeconds: finalDuration,
             completedAt: serverTimestamp(),
             createdAt: serverTimestamp(),
+          });
+        } else if (
+          shouldUpdateLeaderboard(existingLb, {
+            totalScore: summary.totalScore,
+            durationSeconds: finalDuration,
+          })
+        ) {
+          await updateDoc(lbRef, {
+            examTitle: exam.title,
+            displayName,
+            twkScore: summary.twkScore,
+            tiuScore: summary.tiuScore,
+            tkpScore: summary.tkpScore,
+            totalScore: summary.totalScore,
+            durationSeconds: finalDuration,
+            completedAt: serverTimestamp(),
           });
         }
 

@@ -535,19 +535,50 @@ service cloud.firestore {
         && incoming().userId == request.auth.uid
         && incoming().completedAt == request.time
         && exists(/databases/$(database)/documents/exam_attempts/$(incoming().attemptId))
-        && get(/databases/$(database)/documents/exam_attempts/$(incoming().attemptId)).data.status == 'completed';
-      allow update, delete: if isSuperAdmin();
+        && get(/databases/$(database)/documents/exam_attempts/$(incoming().attemptId)).data.status in ['completed', 'expired'];
+      allow update: if isValidId(docId) && (
+        isSuperAdmin() || (
+          isVerifiedOwner(existing().userId)
+          && isValidUserCompletedExam(incoming(), docId)
+          && incoming().userId == existing().userId
+          && incoming().examId == existing().examId
+          && incoming().completedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['attemptId', 'completedAt'])
+          && exists(/databases/$(database)/documents/exam_attempts/$(incoming().attemptId))
+          && get(/databases/$(database)/documents/exam_attempts/$(incoming().attemptId)).data.userId == request.auth.uid
+          && get(/databases/$(database)/documents/exam_attempts/$(incoming().attemptId)).data.status in ['completed', 'expired']
+        )
+      );
+      allow delete: if isSuperAdmin();
     }
 
     // 16. leaderboards (Public readable without PII)
     match /leaderboards/{entryId} {
       allow get: if isValidId(entryId);
       allow list: if true;
-      allow create: if isValidId(entryId) && isVerified()
-        && isValidLeaderboardEntry(incoming(), entryId)
-        && incoming().userId == request.auth.uid
-        && incoming().completedAt == request.time;
-      allow update, delete: if isAdmin();
+      allow create: if isValidId(entryId) && (
+        (isAdmin() && isValidLeaderboardEntry(incoming(), entryId)) || (
+          isVerified()
+          && isValidLeaderboardEntry(incoming(), entryId)
+          && incoming().userId == request.auth.uid
+          && incoming().completedAt == request.time
+        )
+      );
+      allow update: if isValidId(entryId) && (
+        (isAdmin() && isValidLeaderboardEntry(incoming(), entryId)) || (
+          isVerifiedOwner(existing().userId)
+          && isValidLeaderboardEntry(incoming(), entryId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().examId == existing().examId
+          && incoming().completedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'examTitle', 'displayName', 'twkScore', 'tiuScore',
+            'tkpScore', 'totalScore', 'durationSeconds', 'completedAt'
+          ])
+        )
+      );
+      allow delete: if isAdmin();
     }
 
     // 17. vouchers

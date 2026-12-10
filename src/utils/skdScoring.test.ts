@@ -5,6 +5,7 @@ import {
   computeRemainingSeconds,
   evaluateSkdAttempt,
   isAttemptExpired,
+  shouldUpdateLeaderboard,
   sortLeaderboardEntries,
 } from './skdScoring';
 import { validateAndNormalizeRow } from './xlsxParser';
@@ -105,6 +106,20 @@ test('leaderboard sorts by highest totalScore, then fastest duration, then earli
   ];
   const sorted = sortLeaderboardEntries(entries);
   assert.deepEqual(sorted.map((s) => s.displayName), ['Citra', 'Budi', 'Andi']);
+
+  assert.equal(shouldUpdateLeaderboard(null, { totalScore: 300, durationSeconds: 2000 }), true);
+  assert.equal(
+    shouldUpdateLeaderboard({ totalScore: 350, durationSeconds: 2000 }, { totalScore: 380, durationSeconds: 2500 }),
+    true
+  );
+  assert.equal(
+    shouldUpdateLeaderboard({ totalScore: 350, durationSeconds: 2000 }, { totalScore: 350, durationSeconds: 1800 }),
+    true
+  );
+  assert.equal(
+    shouldUpdateLeaderboard({ totalScore: 350, durationSeconds: 2000 }, { totalScore: 320, durationSeconds: 1500 }),
+    false
+  );
 });
 
 test('voucher discount calculator enforces minTransaction and percentage/nominal bounds', () => {

@@ -818,6 +818,79 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
     }
   };
 
+  const handleSyncRankingsFromResults = async () => {
+    if (resultsList.length === 0) {
+      showToast('Belum ada riwayat hasil ujian untuk disinkronkan.', 'info');
+      return;
+    }
+    setSavingRanking(true);
+    try {
+      const existingMap = new Map<string, LeaderboardEntry>();
+      leaderboard.forEach((l) => existingMap.set(`${l.examId}_${l.userId}`, l));
+
+      const bestByPair = new Map<string, ExamResult>();
+      resultsList.forEach((r) => {
+        const key = `${r.examId}_${r.userId}`;
+        const prev = bestByPair.get(key);
+        if (
+          !prev ||
+          r.totalScore > prev.totalScore ||
+          (r.totalScore === prev.totalScore && r.durationSeconds < prev.durationSeconds)
+        ) {
+          bestByPair.set(key, r);
+        }
+      });
+
+      const batch = writeBatch(db);
+      let syncedCount = 0;
+      bestByPair.forEach((r, key) => {
+        const current = existingMap.get(key);
+        if (
+          !current ||
+          r.totalScore > current.totalScore ||
+          (r.totalScore === current.totalScore && r.durationSeconds < current.durationSeconds)
+        ) {
+          const safeName = (r.userName || 'Peserta SKD').trim().slice(0, 80) || 'Peserta SKD';
+          batch.set(doc(db, 'leaderboards', key), {
+            id: key,
+            examId: r.examId,
+            examTitle: r.examTitle,
+            packageId: r.packageId,
+            userId: r.userId,
+            displayName: safeName,
+            twkScore: r.twkScore,
+            tiuScore: r.tiuScore,
+            tkpScore: r.tkpScore,
+            totalScore: r.totalScore,
+            durationSeconds: r.durationSeconds,
+            completedAt: r.completedAt || serverTimestamp(),
+            createdAt: serverTimestamp(),
+          });
+          syncedCount += 1;
+        }
+      });
+
+      if (syncedCount === 0) {
+        showToast('Seluruh ranking peserta sudah sinkron dengan hasil ujian.', 'info');
+      } else {
+        await batch.commit();
+        await writeAudit(
+          'SYNC_LEADERBOARD',
+          'leaderboards',
+          'bulk',
+          `Menyinkronkan ${syncedCount} entri ranking dari riwayat hasil ujian`
+        );
+        showToast(`${syncedCount} data ranking berhasil disinkronkan otomatis!`, 'success');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menyinkronkan ranking.';
+      showToast(msg, 'error');
+      handleFirestoreError(err, OperationType.WRITE, 'leaderboards');
+    } finally {
+      setSavingRanking(false);
+    }
+  };
+
   const handleExportTransactionsXlsx = () => {
     const rows = transactions.map((t) => ({
       Invoice: t.invoiceCode,
@@ -1729,18 +1802,28 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                     Edit nama tampilan, koreksi skor, atau hapus entri uji coba dari papan peringkat publik.
                   </p>
                 </div>
-                <select
-                  value={rankingExamFilter}
-                  onChange={(e) => setRankingExamFilter(e.target.value)}
-                  className="px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
-                >
-                  <option value="ALL">Semua Try Out ({leaderboard.length})</option>
-                  {examsList.map((ex) => (
-                    <option key={ex.id} value={ex.id}>
-                      {ex.title}
-                    </option>
-                  ))}
-                </select>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={savingRanking}
+                    onClick={handleSyncRankingsFromResults}
+                    className="px-3 py-2 rounded-xl bg-[#14B8A6] hover:bg-[#0D9488] text-white text-xs font-bold disabled:opacity-50"
+                  >
+                    {savingRanking ? 'Menyinkronkan...' : 'Sinkronkan dari Hasil Ujian'}
+                  </button>
+                  <select
+                    value={rankingExamFilter}
+                    onChange={(e) => setRankingExamFilter(e.target.value)}
+                    className="px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                  >
+                    <option value="ALL">Semua Try Out ({leaderboard.length})</option>
+                    {examsList.map((ex) => (
+                      <option key={ex.id} value={ex.id}>
+                        {ex.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">

@@ -48,7 +48,7 @@ export function LandingPage({
     const q = query(
       collection(db, 'leaderboards'),
       orderBy('totalScore', 'desc'),
-      limit(10)
+      limit(30)
     );
     const unsub = onSnapshot(
       q,
