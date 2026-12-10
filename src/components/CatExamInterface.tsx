@@ -63,7 +63,7 @@ export function CatExamInterface({
   onExit,
   onCompleted,
 }: CatExamInterfaceProps) {
-  const { user, profile, appSettings, getIdToken } = useAuth();
+  const { user, profile, role, appSettings, getIdToken } = useAuth();
   const { showToast } = useToast();
 
   const [examStarted, setExamStarted] = useState(false);
@@ -140,6 +140,7 @@ export function CatExamInterface({
         );
         let loadedQuestions: QuestionPublic[] = [];
 
+        let fsQuestionsAll: QuestionPublic[] = [];
         if (!isDemoMode) {
           try {
             const qSnap = await getDocs(
@@ -150,22 +151,33 @@ export function CatExamInterface({
               const q = d.data() as QuestionPublic;
               fsMap.set(q.id, q);
             });
-            for (const qid of exam.questionIds) {
-              const found = fsMap.get(qid) || seedPubMap.get(qid);
-              if (found) loadedQuestions.push(found);
+            fsQuestionsAll = Array.from(fsMap.values());
+            if (fsMap.size > 0) {
+              for (const qid of exam.questionIds || []) {
+                const found = fsMap.get(qid);
+                if (found) loadedQuestions.push(found);
+              }
+            } else {
+              for (const qid of exam.questionIds || []) {
+                const found = seedPubMap.get(qid);
+                if (found) loadedQuestions.push(found);
+              }
             }
           } catch {
-            loadedQuestions = exam.questionIds
+            loadedQuestions = (exam.questionIds || [])
               .map((id) => seedPubMap.get(id))
               .filter(Boolean) as QuestionPublic[];
           }
         }
 
         if (loadedQuestions.length === 0) {
-          loadedQuestions = SEED_QUESTIONS_110.map(({ privateAnswer: _p, ...pub }) => pub).slice(
-            0,
-            exam.totalQuestions || 110
-          );
+          loadedQuestions =
+            fsQuestionsAll.length > 0
+              ? fsQuestionsAll.slice(0, exam.totalQuestions || 110)
+              : SEED_QUESTIONS_110.map(({ privateAnswer: _p, ...pub }) => pub).slice(
+                  0,
+                  exam.totalQuestions || 110
+                );
         }
 
         if (isDemoMode || !user) {
@@ -190,39 +202,59 @@ export function CatExamInterface({
           )
         );
         const allUserAttempts = existingAttemptsSnap.docs.map((d) => d.data() as ExamAttempt);
-        const activeAttempt = allUserAttempts.find((a) => a.status === 'in_progress');
+        let activeAttempt = allUserAttempts.find((a) => a.status === 'in_progress');
 
         if (activeAttempt) {
-          // Order questions by saved order
           const qById = new Map(loadedQuestions.map((q) => [q.id, q]));
           const ordered =
             activeAttempt.questionOrder && activeAttempt.questionOrder.length > 0
               ? (activeAttempt.questionOrder
                   .map((id) => qById.get(id))
                   .filter(Boolean) as QuestionPublic[])
-              : loadedQuestions;
+              : [];
 
-          if (!active) return;
-          setQuestions(ordered.length > 0 ? ordered : loadedQuestions);
-          setAttemptId(activeAttempt.id);
-          setAttemptNumber(activeAttempt.attemptNumber || 1);
-          setStartedAtMs(activeAttempt.startedAtMs);
-          setDeadlineAtMs(activeAttempt.deadlineAtMs);
-          setAnswers(activeAttempt.answers || {});
-          setFlaggedIds(activeAttempt.flaggedIds || []);
-          setCurrentIndex(
-            Math.min(activeAttempt.currentIndex || 0, Math.max(0, ordered.length - 1))
-          );
-          setRemainingSeconds(
-            computeRemainingSeconds(activeAttempt.deadlineAtMs, Date.now() + offset)
-          );
-          setLoading(false);
-          return;
+          const isVersionStale =
+            (activeAttempt.examVersion || 1) !== (exam.version || 1) &&
+            (activeAttempt.answeredCount || 0) === 0;
+          const isOrderBroken =
+            ordered.length === 0 ||
+            ((activeAttempt.answeredCount || 0) === 0 &&
+              ordered.length !== loadedQuestions.length);
+
+          if (isVersionStale || isOrderBroken) {
+            try {
+              await updateDoc(doc(db, 'exam_attempts', activeAttempt.id), {
+                status: 'expired',
+                updatedAt: serverTimestamp(),
+              });
+            } catch {
+              // Ignore if unable to expire stale draft
+            }
+            activeAttempt = undefined;
+          } else {
+            if (!active) return;
+            setQuestions(ordered.length > 0 ? ordered : loadedQuestions);
+            setAttemptId(activeAttempt.id);
+            setAttemptNumber(activeAttempt.attemptNumber || 1);
+            setStartedAtMs(activeAttempt.startedAtMs);
+            setDeadlineAtMs(activeAttempt.deadlineAtMs);
+            setAnswers(activeAttempt.answers || {});
+            setFlaggedIds(activeAttempt.flaggedIds || []);
+            setCurrentIndex(
+              Math.min(activeAttempt.currentIndex || 0, Math.max(0, ordered.length - 1))
+            );
+            setRemainingSeconds(
+              computeRemainingSeconds(activeAttempt.deadlineAtMs, Date.now() + offset)
+            );
+            setLoading(false);
+            return;
+          }
         }
 
-        // Check attempt limit
+        // Check attempt limit (Admin/Super Admin can test repeatedly)
+        const isAdminUser = role === 'ADMIN' || role === 'SUPER_ADMIN';
         const completedCount = allUserAttempts.filter((a) => a.status !== 'in_progress').length;
-        if (exam.maxAttempts > 0 && completedCount >= exam.maxAttempts) {
+        if (!isAdminUser && exam.maxAttempts > 0 && completedCount >= exam.maxAttempts) {
           showToast(
             `Batas pengerjaan (${exam.maxAttempts}x) untuk paket ini telah tercapai.`,
             'warning'
@@ -308,7 +340,7 @@ export function CatExamInterface({
     return () => {
       active = false;
     };
-  }, [exam, examStarted, getIdToken, isDemoMode, onExit, profile?.fullName, showToast, user]);
+  }, [exam, examStarted, getIdToken, isDemoMode, onExit, profile?.fullName, role, showToast, user]);
 
   // Auto-save helper to Firestore
   const persistProgress = useCallback(
@@ -462,19 +494,34 @@ export function CatExamInterface({
 
         if (!summary) {
           const privMap: Record<string, QuestionPrivateAnswer> = {};
-          for (const s of SEED_QUESTIONS_110) {
-            if (s.privateAnswer) privMap[s.id] = s.privateAnswer;
+          try {
+            const freePrivSnap = await getDocs(
+              query(collection(db, 'question_answers_private'), where('isFreeDrilling', '==', true))
+            );
+            freePrivSnap.docs.forEach((d) => {
+              privMap[d.id] = d.data() as QuestionPrivateAnswer;
+            });
+          } catch {
+            // fallback per doc below
           }
-          for (const q of questions) {
-            if (!privMap[q.id]) {
-              try {
-                const privSnap = await getDoc(doc(db, 'question_answers_private', q.id));
-                if (privSnap.exists()) {
-                  privMap[q.id] = privSnap.data() as QuestionPrivateAnswer;
+          const missingPriv = questions.filter((q) => !privMap[q.id]);
+          if (missingPriv.length > 0) {
+            await Promise.all(
+              missingPriv.map(async (q) => {
+                try {
+                  const privSnap = await getDoc(doc(db, 'question_answers_private', q.id));
+                  if (privSnap.exists()) {
+                    privMap[q.id] = privSnap.data() as QuestionPrivateAnswer;
+                  }
+                } catch {
+                  // ignore if protected
                 }
-              } catch {
-                // ignore if protected
-              }
+              })
+            );
+          }
+          for (const s of SEED_QUESTIONS_110) {
+            if (!privMap[s.id] && s.privateAnswer) {
+              privMap[s.id] = s.privateAnswer;
             }
           }
           summary = evaluateSkdAttempt(questions, privMap, answers, exam);

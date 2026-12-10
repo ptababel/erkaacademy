@@ -138,12 +138,18 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
   // Modals / forms
   const [qModalOpen, setQModalOpen] = useState(false);
   const [editingQuestion, setEditingQuestion] = useState<Partial<QuestionCombined> | null>(null);
+  const [deletingQuestion, setDeletingQuestion] = useState<QuestionCombined | null>(null);
+  const [assignToFreeExam, setAssignToFreeExam] = useState<boolean>(true);
+  const [showAllQuestions, setShowAllQuestions] = useState<boolean>(false);
   const [previewQuestion, setPreviewQuestion] = useState<QuestionCombined | null>(null);
   const [importRows, setImportRows] = useState<ParsedQuestionRow[]>([]);
+  const [importSyncMode, setImportSyncMode] = useState<'none' | 'append' | 'replace'>('append');
   const [importing, setImporting] = useState(false);
 
   const [examModalOpen, setExamModalOpen] = useState(false);
   const [editingExam, setEditingExam] = useState<Partial<ExamConfig> | null>(null);
+  const [examQSearch, setExamQSearch] = useState('');
+  const [examQCategory, setExamQCategory] = useState<'ALL' | CategoryCode | 'CUSTOM'>('ALL');
 
   const [pkgModalOpen, setPkgModalOpen] = useState(false);
   const [editingPkg, setEditingPkg] = useState<Partial<PackageItem> | null>(null);
@@ -464,25 +470,74 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
     }
   };
 
+  const freeExam = useMemo(
+    () => examsList.find((ex) => ex.isFree || ex.id === 'exam_gratis_1') || null,
+    [examsList]
+  );
+
+  const isSeedQuestionId = (id: string) => /^(twk|tiu|tkp)_\d{3}$/.test(id);
+
+  const syncQuestionIdsToExam = async (
+    targetExam: ExamConfig,
+    nextQuestionIds: string[],
+    questionPoolOverride?: QuestionCombined[]
+  ) => {
+    const cleanIds = Array.from(new Set(nextQuestionIds)).slice(0, 150);
+    const pool = questionPoolOverride || questions;
+    const poolMap = new Map(pool.map((q) => [q.id, q]));
+    let twkCount = 0;
+    let tiuCount = 0;
+    let tkpCount = 0;
+    for (const qid of cleanIds) {
+      const cat = poolMap.get(qid)?.category;
+      if (cat === 'TWK') twkCount++;
+      else if (cat === 'TIU') tiuCount++;
+      else if (cat === 'TKP') tkpCount++;
+    }
+    const nextVersion = (targetExam.version || 1) + 1;
+    await setDoc(
+      doc(db, 'exams', targetExam.id),
+      {
+        ...targetExam,
+        questionIds: cleanIds,
+        totalQuestions: cleanIds.length,
+        twkCount: twkCount || targetExam.twkCount || 0,
+        tiuCount: tiuCount || targetExam.tiuCount || 0,
+        tkpCount: tkpCount || targetExam.tkpCount || 0,
+        version: nextVersion,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    await setDoc(doc(db, 'exam_versions', `${targetExam.id}_v${nextVersion}`), {
+      id: `${targetExam.id}_v${nextVersion}`,
+      examId: targetExam.id,
+      version: nextVersion,
+      questionIds: cleanIds,
+      createdAt: serverTimestamp(),
+    });
+  };
+
   // Bank Soal CRUD
   const handleSaveQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingQuestion) return;
-    const qId = editingQuestion.id || `q_${Date.now()}`;
+    const rawId = (editingQuestion.id || `q_${Date.now()}`).trim();
+    const qId = rawId.replace(/[^a-zA-Z0-9_-]/g, '_') || `q_${Date.now()}`;
     const cat = (editingQuestion.category || 'TWK') as CategoryCode;
     const correct = (editingQuestion.privateAnswer?.correctAnswer || 'A') as OptionLetter;
 
     const pubDoc: QuestionPublic = {
       id: qId,
       category: cat,
-      subcategory: editingQuestion.subcategory || 'Pilar Negara',
-      prompt: editingQuestion.prompt || '',
+      subcategory: (editingQuestion.subcategory || 'Pilar Negara').trim(),
+      prompt: (editingQuestion.prompt || '').trim(),
       imageUrl: editingQuestion.imageUrl || '',
-      optionA: editingQuestion.optionA || '',
-      optionB: editingQuestion.optionB || '',
-      optionC: editingQuestion.optionC || '',
-      optionD: editingQuestion.optionD || '',
-      optionE: editingQuestion.optionE || '',
+      optionA: (editingQuestion.optionA || '').trim(),
+      optionB: (editingQuestion.optionB || '').trim(),
+      optionC: (editingQuestion.optionC || '').trim(),
+      optionD: (editingQuestion.optionD || '').trim(),
+      optionE: (editingQuestion.optionE || '').trim(),
       difficulty: (editingQuestion.difficulty || 'Sedang') as DifficultyLevel,
       tags: editingQuestion.tags || ['Reguler'],
       status: (editingQuestion.status || 'published') as 'draft' | 'published' | 'archived',
@@ -493,12 +548,12 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
       questionId: qId,
       category: cat,
       correctAnswer: correct,
-      weightA: editingQuestion.privateAnswer?.weightA ?? (correct === 'A' ? 5 : cat === 'TKP' ? 1 : 0),
-      weightB: editingQuestion.privateAnswer?.weightB ?? (correct === 'B' ? 5 : cat === 'TKP' ? 2 : 0),
-      weightC: editingQuestion.privateAnswer?.weightC ?? (correct === 'C' ? 5 : cat === 'TKP' ? 3 : 0),
-      weightD: editingQuestion.privateAnswer?.weightD ?? (correct === 'D' ? 5 : cat === 'TKP' ? 4 : 0),
-      weightE: editingQuestion.privateAnswer?.weightE ?? (correct === 'E' ? 5 : cat === 'TKP' ? 1 : 0),
-      explanation: editingQuestion.privateAnswer?.explanation || 'Pembahasan tersedia.',
+      weightA: Number(editingQuestion.privateAnswer?.weightA ?? (correct === 'A' ? 5 : cat === 'TKP' ? 1 : 0)),
+      weightB: Number(editingQuestion.privateAnswer?.weightB ?? (correct === 'B' ? 5 : cat === 'TKP' ? 2 : 0)),
+      weightC: Number(editingQuestion.privateAnswer?.weightC ?? (correct === 'C' ? 5 : cat === 'TKP' ? 3 : 0)),
+      weightD: Number(editingQuestion.privateAnswer?.weightD ?? (correct === 'D' ? 5 : cat === 'TKP' ? 4 : 0)),
+      weightE: Number(editingQuestion.privateAnswer?.weightE ?? (correct === 'E' ? 5 : cat === 'TKP' ? 1 : 0)),
+      explanation: (editingQuestion.privateAnswer?.explanation || 'Pembahasan tersedia.').trim(),
       quickTip: editingQuestion.privateAnswer?.quickTip || '',
       reference: editingQuestion.privateAnswer?.reference || '',
       isFreeDrilling: pubDoc.isFreeDrilling,
@@ -517,23 +572,75 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
       });
       await batch.commit();
 
-      setQuestions((prev) => {
-        const idx = prev.findIndex((p) => p.id === qId);
-        const combined = { ...pubDoc, privateAnswer: privDoc };
+      const combined = { ...pubDoc, privateAnswer: privDoc };
+      const updatedQuestions = (() => {
+        const idx = questions.findIndex((p) => p.id === qId);
         if (idx >= 0) {
-          const next = [...prev];
+          const next = [...questions];
           next[idx] = combined;
           return next;
         }
-        return [combined, ...prev];
-      });
+        return [combined, ...questions];
+      })();
+      setQuestions(updatedQuestions);
+
+      if (freeExam) {
+        const currentlyInFree = (freeExam.questionIds || []).includes(qId);
+        if (assignToFreeExam && !currentlyInFree) {
+          await syncQuestionIdsToExam(
+            freeExam,
+            [qId, ...(freeExam.questionIds || [])],
+            updatedQuestions
+          );
+        } else if (!assignToFreeExam && currentlyInFree) {
+          await syncQuestionIdsToExam(
+            freeExam,
+            (freeExam.questionIds || []).filter((id) => id !== qId),
+            updatedQuestions
+          );
+        } else if (currentlyInFree) {
+          await syncQuestionIdsToExam(freeExam, freeExam.questionIds || [], updatedQuestions);
+        }
+      }
 
       await writeAudit('SAVE_QUESTION', 'questions', qId, `Menyimpan soal ${qId} (${cat})`);
       setQModalOpen(false);
       setEditingQuestion(null);
-      showToast('Soal berhasil disimpan ke bank soal.', 'success');
+      showToast(
+        assignToFreeExam && freeExam
+          ? 'Soal disimpan dan disinkronkan ke Try Out SKD Gratis.'
+          : 'Soal berhasil disimpan ke bank soal.',
+        'success'
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `questions/${qId}`);
+    }
+  };
+
+  const handleDeleteQuestion = async () => {
+    if (!deletingQuestion) return;
+    const qId = deletingQuestion.id;
+    try {
+      await Promise.all([
+        deleteDoc(doc(db, 'questions', qId)),
+        deleteDoc(doc(db, 'question_answers_private', qId)),
+      ]);
+      const remaining = questions.filter((q) => q.id !== qId);
+      setQuestions(remaining);
+      for (const ex of examsList) {
+        if ((ex.questionIds || []).includes(qId)) {
+          await syncQuestionIdsToExam(
+            ex,
+            (ex.questionIds || []).filter((id) => id !== qId),
+            remaining
+          );
+        }
+      }
+      await writeAudit('DELETE_QUESTION', 'questions', qId, `Menghapus soal ${qId}`);
+      setDeletingQuestion(null);
+      showToast(`Soal ${qId} berhasil dihapus.`, 'success');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `questions/${qId}`);
     }
   };
 
@@ -592,10 +699,38 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
         }
         await batch.commit();
       }
-      setQuestions((prev) => [...importedCombined, ...prev]);
-      await writeAudit('IMPORT_QUESTIONS', 'questions', 'bulk', `Mengimpor ${validRows.length} soal via XLSX/CSV`);
+
+      const mergedMap = new Map(questions.map((q) => [q.id, q]));
+      for (const imp of importedCombined) {
+        mergedMap.set(imp.id, imp);
+      }
+      const nextQuestions = Array.from(mergedMap.values());
+      setQuestions(nextQuestions);
+
+      if (freeExam && importSyncMode !== 'none') {
+        const importedIds = importedCombined.map((q) => q.id);
+        const targetIds =
+          importSyncMode === 'replace'
+            ? importedIds
+            : Array.from(new Set([...importedIds, ...(freeExam.questionIds || [])]));
+        await syncQuestionIdsToExam(freeExam, targetIds, nextQuestions);
+      }
+
+      await writeAudit(
+        'IMPORT_QUESTIONS',
+        'questions',
+        'bulk',
+        `Mengimpor ${validRows.length} soal via XLSX/CSV (mode: ${importSyncMode})`
+      );
       setImportRows([]);
-      showToast(`${validRows.length} soal berhasil diimpor ke database!`, 'success');
+      showToast(
+        importSyncMode === 'replace' && freeExam
+          ? `${validRows.length} soal berhasil diimpor dan dijadikan daftar soal Try Out Gratis!`
+          : importSyncMode === 'append' && freeExam
+            ? `${validRows.length} soal berhasil diimpor dan disinkronkan ke Try Out Gratis!`
+            : `${validRows.length} soal berhasil diimpor ke database!`,
+        'success'
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'questions');
     } finally {
@@ -647,10 +782,22 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
     if (!editingExam) return;
     const examId = editingExam.id || `exam_${Date.now()}`;
     const nextVersion = (editingExam.version || 0) + 1;
-    const qIds =
+    const rawIds =
       editingExam.questionIds && editingExam.questionIds.length > 0
         ? editingExam.questionIds
-        : questions.slice(0, 110).map((q) => q.id);
+        : questions.filter((q) => q.status === 'published').slice(0, 110).map((q) => q.id);
+    const qIds = Array.from(new Set(rawIds)).slice(0, 150);
+
+    const qMap = new Map(questions.map((q) => [q.id, q]));
+    let twkCnt = 0;
+    let tiuCnt = 0;
+    let tkpCnt = 0;
+    for (const qid of qIds) {
+      const c = qMap.get(qid)?.category;
+      if (c === 'TWK') twkCnt++;
+      else if (c === 'TIU') tiuCnt++;
+      else if (c === 'TKP') tkpCnt++;
+    }
 
     const payload: ExamConfig = {
       id: examId,
@@ -661,10 +808,10 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
       packageId: editingExam.packageId || 'pkg_fr_satuan',
       questionIds: qIds,
       durationMinutes: Number(editingExam.durationMinutes || 100),
-      totalQuestions: qIds.length,
-      twkCount: Number(editingExam.twkCount || 30),
-      tiuCount: Number(editingExam.tiuCount || 35),
-      tkpCount: Number(editingExam.tkpCount || 45),
+      totalQuestions: Math.max(1, qIds.length),
+      twkCount: twkCnt || Number(editingExam.twkCount || 0),
+      tiuCount: tiuCnt || Number(editingExam.tiuCount || 0),
+      tkpCount: tkpCnt || Number(editingExam.tkpCount || 0),
       passingGradeTwk: Number(editingExam.passingGradeTwk ?? 65),
       passingGradeTiu: Number(editingExam.passingGradeTiu ?? 80),
       passingGradeTkp: Number(editingExam.passingGradeTkp ?? 166),
@@ -930,10 +1077,12 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
 
   const filteredQuestions = questions.filter((q) => {
     const matchCat = qCategoryFilter === 'ALL' || q.category === qCategoryFilter;
+    const needle = searchText.toLowerCase();
     const matchText =
-      !searchText ||
-      q.prompt.toLowerCase().includes(searchText.toLowerCase()) ||
-      q.subcategory.toLowerCase().includes(searchText.toLowerCase());
+      !needle ||
+      q.id.toLowerCase().includes(needle) ||
+      q.prompt.toLowerCase().includes(needle) ||
+      q.subcategory.toLowerCase().includes(needle);
     return matchCat && matchText;
   });
 
@@ -1307,8 +1456,8 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                     type="text"
                     value={searchText}
                     onChange={(e) => setSearchText(e.target.value)}
-                    placeholder="Cari soal / subkategori..."
-                    className="px-3 py-2 rounded-xl border border-slate-300 text-xs w-56"
+                    placeholder="Cari ID, soal, atau subkategori..."
+                    className="px-3 py-2 rounded-xl border border-slate-300 text-xs w-60"
                   />
                   <select
                     value={qCategoryFilter}
@@ -1323,6 +1472,21 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {freeExam && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingExam(freeExam);
+                        setExamQSearch('');
+                        setExamQCategory('ALL');
+                        setExamModalOpen(true);
+                      }}
+                      className="px-3 py-2 rounded-xl border border-blue-200 bg-blue-50 text-[#2563EB] text-xs font-bold inline-flex items-center gap-1.5 hover:bg-blue-100"
+                    >
+                      <ClipboardList className="w-3.5 h-3.5" />
+                      Atur Soal Try Out Gratis ({freeExam.questionIds?.length || 0})
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={downloadQuestionTemplateXlsx}
@@ -1371,6 +1535,7 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                           explanation: '',
                         },
                       });
+                      setAssignToFreeExam(true);
                       setQModalOpen(true);
                     }}
                     className="px-4 py-2 rounded-xl bg-[#2563EB] text-white text-xs font-bold inline-flex items-center gap-1.5"
@@ -1384,7 +1549,7 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
               {/* Bulk Import Preview & Error Report */}
               {importRows.length > 0 && (
                 <div className="bg-white rounded-2xl border border-blue-300 p-5 space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h3 className="text-sm font-bold text-[#0F172A]">
                         Preview Hasil Import ({importRows.length} baris)
@@ -1394,7 +1559,20 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                         {importRows.filter((r) => r.errors.length > 0).length}
                       </p>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {freeExam && (
+                        <select
+                          value={importSyncMode}
+                          onChange={(e) =>
+                            setImportSyncMode(e.target.value as 'none' | 'append' | 'replace')
+                          }
+                          className="px-3 py-1.5 rounded-lg border border-blue-300 bg-blue-50 text-xs font-semibold text-[#0F172A]"
+                        >
+                          <option value="append">Tambahkan ke Try Out Gratis</option>
+                          <option value="replace">Jadikan Seluruh Soal Try Out Gratis</option>
+                          <option value="none">Simpan ke Bank Soal Saja</option>
+                        </select>
+                      )}
                       <button
                         type="button"
                         onClick={() => setImportRows([])}
@@ -1417,6 +1595,7 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                       <thead className="bg-slate-50 border-b border-slate-200">
                         <tr>
                           <th className="py-2 px-3">Baris</th>
+                          <th className="py-2 px-3">ID</th>
                           <th className="py-2 px-3">Kategori</th>
                           <th className="py-2 px-3">Pertanyaan</th>
                           <th className="py-2 px-3">Status Validasi</th>
@@ -1426,6 +1605,7 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                         {importRows.map((r) => (
                           <tr key={r.rowIndex}>
                             <td className="py-2 px-3 font-mono-num">#{r.rowIndex}</td>
+                            <td className="py-2 px-3 font-mono-num text-[11px]">{r.id}</td>
                             <td className="py-2 px-3 font-bold">{r.category}</td>
                             <td className="py-2 px-3 truncate max-w-xs">{r.prompt}</td>
                             <td className="py-2 px-3">
@@ -1451,59 +1631,114 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                       <th className="py-3 px-4">Kategori</th>
                       <th className="py-3 px-4">Pertanyaan</th>
                       <th className="py-3 px-4">Kunci</th>
-                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4">Status / Paket</th>
                       <th className="py-3 px-4 text-right">Aksi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredQuestions.slice(0, 60).map((q) => (
-                      <tr key={q.id}>
-                        <td className="py-3 px-4 font-mono-num text-[11px]">{q.id}</td>
-                        <td className="py-3 px-4">
-                          <span className="font-bold text-[#2563EB]">{q.category}</span>
-                          <div className="text-[11px] text-slate-500">{q.subcategory}</div>
-                        </td>
-                        <td className="py-3 px-4 max-w-md truncate">{q.prompt}</td>
-                        <td className="py-3 px-4 font-bold">{q.privateAnswer?.correctAnswer || '-'}</td>
-                        <td className="py-3 px-4">{q.status}</td>
-                        <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => setPreviewQuestion(q)}
-                            className="px-2 py-1 rounded border border-slate-200 hover:bg-slate-50 inline-flex items-center gap-1"
-                          >
-                            <Eye className="w-3 h-3" />
-                            Preview
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingQuestion(q);
-                              setQModalOpen(true);
-                            }}
-                            className="px-2 py-1 rounded border border-slate-200 hover:bg-slate-50"
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingQuestion({
-                                ...q,
-                                id: `${q.id}_copy_${Date.now().toString().slice(-4)}`,
-                              });
-                              setQModalOpen(true);
-                            }}
-                            className="px-2 py-1 rounded border border-slate-200 hover:bg-slate-50 inline-flex items-center gap-1"
-                          >
-                            <Copy className="w-3 h-3" />
-                            Duplikasi
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                    {(showAllQuestions ? filteredQuestions : filteredQuestions.slice(0, 60)).map(
+                      (q) => {
+                        const inFree = freeExam?.questionIds?.includes(q.id);
+                        return (
+                          <tr key={q.id}>
+                            <td className="py-3 px-4 font-mono-num text-[11px]">{q.id}</td>
+                            <td className="py-3 px-4">
+                              <span className="font-bold text-[#2563EB]">{q.category}</span>
+                              <div className="text-[11px] text-slate-500">{q.subcategory}</div>
+                            </td>
+                            <td className="py-3 px-4 max-w-md truncate">{q.prompt}</td>
+                            <td className="py-3 px-4 font-bold">
+                              {q.privateAnswer?.correctAnswer || '-'}
+                            </td>
+                            <td className="py-3 px-4 space-y-1">
+                              <div>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    q.status === 'published'
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : 'bg-slate-100 text-slate-600'
+                                  }`}
+                                >
+                                  {q.status}
+                                </span>
+                              </div>
+                              {inFree && (
+                                <div>
+                                  <span className="px-2 py-0.5 rounded-full bg-blue-50 text-[#2563EB] text-[10px] font-bold">
+                                    Try Out Gratis
+                                  </span>
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => setPreviewQuestion(q)}
+                                className="px-2 py-1 rounded border border-slate-200 hover:bg-slate-50 inline-flex items-center gap-1"
+                              >
+                                <Eye className="w-3 h-3" />
+                                Preview
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingQuestion(q);
+                                  setAssignToFreeExam(
+                                    Boolean(freeExam?.questionIds?.includes(q.id))
+                                  );
+                                  setQModalOpen(true);
+                                }}
+                                className="px-2 py-1 rounded border border-slate-200 hover:bg-slate-50"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingQuestion({
+                                    ...q,
+                                    id: `${q.id}_copy_${Date.now().toString().slice(-4)}`,
+                                  });
+                                  setAssignToFreeExam(true);
+                                  setQModalOpen(true);
+                                }}
+                                className="px-2 py-1 rounded border border-slate-200 hover:bg-slate-50 inline-flex items-center gap-1"
+                              >
+                                <Copy className="w-3 h-3" />
+                                Duplikasi
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeletingQuestion(q)}
+                                className="px-2 py-1 rounded border border-red-200 text-[#EF4444] hover:bg-red-50 inline-flex items-center gap-1"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                Hapus
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      }
+                    )}
                   </tbody>
                 </table>
+                {filteredQuestions.length > 60 && (
+                  <div className="p-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between text-xs">
+                    <span className="text-slate-600">
+                      Menampilkan {showAllQuestions ? filteredQuestions.length : 60} dari{' '}
+                      {filteredQuestions.length} soal
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowAllQuestions((v) => !v)}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-bold text-[#2563EB] hover:bg-slate-100"
+                    >
+                      {showAllQuestions
+                        ? 'Tampilkan 60 Soal Teratas'
+                        : `Tampilkan Semua (${filteredQuestions.length} Soal)`}
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -1542,6 +1777,10 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                       examType: 'SKD_FR',
                       year: 2026,
                       packageId: 'pkg_fr_satuan',
+                      questionIds: questions
+                        .filter((q) => q.status === 'published')
+                        .slice(0, 110)
+                        .map((q) => q.id),
                       durationMinutes: 100,
                       passingGradeTwk: 65,
                       passingGradeTiu: 80,
@@ -1549,6 +1788,8 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                       allowDiscussion: true,
                       status: 'published',
                     });
+                    setExamQSearch('');
+                    setExamQCategory('ALL');
                     setExamModalOpen(true);
                   }}
                   className="px-4 py-2 rounded-xl bg-[#2563EB] text-white text-xs font-bold inline-flex items-center gap-1.5"
@@ -1570,19 +1811,22 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                       <h3 className="mt-1 text-base font-bold text-[#0F172A]">{ex.title}</h3>
                       <p className="mt-1 text-xs text-slate-600">{ex.description}</p>
                       <div className="mt-3 text-xs text-slate-500">
-                        {ex.totalQuestions} Soal · {ex.durationMinutes} Menit · PG ({ex.passingGradeTwk}/
-                        {ex.passingGradeTiu}/{ex.passingGradeTkp})
+                        {ex.questionIds?.length || ex.totalQuestions} Soal Terpasang ·{' '}
+                        {ex.durationMinutes} Menit · PG ({ex.passingGradeTwk}/{ex.passingGradeTiu}/
+                        {ex.passingGradeTkp})
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => {
                         setEditingExam(ex);
+                        setExamQSearch('');
+                        setExamQCategory('ALL');
                         setExamModalOpen(true);
                       }}
                       className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold hover:bg-slate-50"
                     >
-                      Edit Konfigurasi & Passing Grade
+                      Edit Konfigurasi, Soal & Passing Grade
                     </button>
                   </div>
                 ))}
@@ -2342,13 +2586,18 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
             className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full p-6 space-y-3 my-auto text-xs"
           >
             <div className="flex justify-between items-center">
-              <h3 className="text-base font-extrabold text-[#0F172A]">Editor Soal SKD</h3>
+              <div>
+                <h3 className="text-base font-extrabold text-[#0F172A]">Editor Soal SKD</h3>
+                {editingQuestion.id && (
+                  <p className="text-[11px] text-slate-500 font-mono-num">ID: {editingQuestion.id}</p>
+                )}
+              </div>
               <button type="button" onClick={() => setQModalOpen(false)} aria-label="Tutup">
                 <X className="w-5 h-5 text-slate-400" />
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div>
                 <label className="block font-bold mb-1">Kategori</label>
                 <select
@@ -2401,6 +2650,23 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                   ))}
                 </select>
               </div>
+              <div>
+                <label className="block font-bold mb-1">Status</label>
+                <select
+                  value={editingQuestion.status || 'published'}
+                  onChange={(e) =>
+                    setEditingQuestion({
+                      ...editingQuestion,
+                      status: e.target.value as 'draft' | 'published' | 'archived',
+                    })
+                  }
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300"
+                >
+                  <option value="published">Published</option>
+                  <option value="draft">Draft</option>
+                  <option value="archived">Archived</option>
+                </select>
+              </div>
             </div>
 
             <div>
@@ -2431,6 +2697,50 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
               ))}
             </div>
 
+            {editingQuestion.category === 'TKP' && (
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="font-bold text-[#0F172A] mb-2">Bobot Nilai TKP per Opsi (1–5)</div>
+                <div className="grid grid-cols-5 gap-2">
+                  {(['A', 'B', 'C', 'D', 'E'] as OptionLetter[]).map((opt) => {
+                    const weightKey = `weight${opt}` as
+                      | 'weightA'
+                      | 'weightB'
+                      | 'weightC'
+                      | 'weightD'
+                      | 'weightE';
+                    const fallbackW =
+                      (editingQuestion.privateAnswer?.correctAnswer || 'A') === opt ? 5 : 1;
+                    return (
+                      <div key={opt}>
+                        <label className="block text-[11px] font-bold mb-0.5">Bobot {opt}</label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={5}
+                          value={editingQuestion.privateAnswer?.[weightKey] ?? fallbackW}
+                          onChange={(e) =>
+                            setEditingQuestion({
+                              ...editingQuestion,
+                              privateAnswer: {
+                                ...(editingQuestion.privateAnswer || {
+                                  questionId: editingQuestion.id || '',
+                                  category: 'TKP',
+                                  correctAnswer: 'A',
+                                  explanation: '',
+                                }),
+                                [weightKey]: Number(e.target.value),
+                              },
+                            })
+                          }
+                          className="w-full px-2 py-1 rounded-lg border border-slate-300 bg-white"
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div>
               <label className="block font-bold mb-1">Pembahasan Lengkap</label>
               <textarea
@@ -2453,6 +2763,20 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                 className="w-full px-3 py-2 rounded-lg border border-slate-300"
               />
             </div>
+
+            {freeExam && (
+              <label className="flex items-center gap-2 p-2.5 rounded-xl bg-blue-50 border border-blue-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={assignToFreeExam}
+                  onChange={(e) => setAssignToFreeExam(e.target.checked)}
+                  className="rounded border-slate-300 text-[#2563EB]"
+                />
+                <span className="font-semibold text-[#0F172A]">
+                  Masukkan soal ini ke <strong>{freeExam.title}</strong>
+                </span>
+              </label>
+            )}
 
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -2544,6 +2868,20 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
               </div>
             </div>
             <div>
+              <label className="block font-bold mb-1">
+                Batas Pengerjaan (0 = Tanpa Batas)
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={editingPkg.maxAttempts ?? 0}
+                onChange={(e) =>
+                  setEditingPkg({ ...editingPkg, maxAttempts: Number(e.target.value) })
+                }
+                className="w-full px-3 py-2 rounded-lg border border-slate-300"
+              />
+            </div>
+            <div>
               <label className="block font-bold mb-1">Deskripsi</label>
               <textarea
                 rows={2}
@@ -2572,106 +2910,296 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
       )}
 
       {/* Exam Editor Modal */}
-      {examModalOpen && editingExam && (
-        <div className="fixed inset-0 z-[95] flex items-center justify-center bg-[#0F172A]/60 p-4">
-          <form
-            onSubmit={handleSaveExam}
-            className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 space-y-3 text-xs"
-          >
-            <h3 className="text-base font-extrabold text-[#0F172A]">Pengaturan Try Out SKD</h3>
-            <div>
-              <label className="block font-bold mb-1">Judul Try Out</label>
-              <input
-                type="text"
-                required
-                value={editingExam.title || ''}
-                onChange={(e) => setEditingExam({ ...editingExam, title: e.target.value })}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block font-bold mb-1">Durasi (Menit)</label>
-                <input
-                  type="number"
-                  required
-                  value={editingExam.durationMinutes ?? 100}
-                  onChange={(e) =>
-                    setEditingExam({ ...editingExam, durationMinutes: Number(e.target.value) })
-                  }
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                />
-              </div>
-              <div>
-                <label className="block font-bold mb-1">Status</label>
-                <select
-                  value={editingExam.status || 'published'}
-                  onChange={(e) =>
-                    setEditingExam({
-                      ...editingExam,
-                      status: e.target.value as 'draft' | 'published',
-                    })
-                  }
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
+      {examModalOpen && editingExam && (() => {
+        const selectedIds = editingExam.questionIds || [];
+        const selectedSet = new Set(selectedIds);
+        const qMap = new Map(questions.map((q) => [q.id, q]));
+        const selTwk = selectedIds.filter((id) => qMap.get(id)?.category === 'TWK').length;
+        const selTiu = selectedIds.filter((id) => qMap.get(id)?.category === 'TIU').length;
+        const selTkp = selectedIds.filter((id) => qMap.get(id)?.category === 'TKP').length;
+
+        const publishedPool = questions.filter((q) => q.status === 'published');
+        const customPool = publishedPool.filter((q) => !isSeedQuestionId(q.id));
+        const modalFiltered = publishedPool.filter((q) => {
+          const matchCat =
+            examQCategory === 'ALL'
+              ? true
+              : examQCategory === 'CUSTOM'
+                ? !isSeedQuestionId(q.id)
+                : q.category === examQCategory;
+          const needle = examQSearch.trim().toLowerCase();
+          const matchText =
+            !needle ||
+            q.id.toLowerCase().includes(needle) ||
+            q.prompt.toLowerCase().includes(needle) ||
+            q.subcategory.toLowerCase().includes(needle);
+          return matchCat && matchText;
+        });
+
+        const toggleExamQ = (qId: string) => {
+          const next = selectedSet.has(qId)
+            ? selectedIds.filter((id) => id !== qId)
+            : [...selectedIds, qId].slice(0, 150);
+          setEditingExam({ ...editingExam, questionIds: next });
+        };
+
+        return (
+          <div className="fixed inset-0 z-[95] flex items-center justify-center bg-[#0F172A]/60 p-4 overflow-y-auto">
+            <form
+              onSubmit={handleSaveExam}
+              className="bg-white rounded-2xl border border-slate-200 max-w-3xl w-full p-6 space-y-4 my-auto text-xs max-h-[90vh] overflow-y-auto"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-extrabold text-[#0F172A]">
+                  Pengaturan Try Out SKD & Daftar Soal
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setExamModalOpen(false)}
+                  aria-label="Tutup"
+                  className="p-1 text-slate-400 hover:text-slate-700"
                 >
-                  <option value="published">Published</option>
-                  <option value="draft">Draft</option>
-                </select>
+                  <X className="w-5 h-5" />
+                </button>
               </div>
-            </div>
-            <div className="grid grid-cols-3 gap-2">
+
               <div>
-                <label className="block font-bold mb-1">PG TWK</label>
+                <label className="block font-bold mb-1">Judul Try Out</label>
                 <input
-                  type="number"
-                  value={editingExam.passingGradeTwk ?? 65}
-                  onChange={(e) =>
-                    setEditingExam({ ...editingExam, passingGradeTwk: Number(e.target.value) })
-                  }
-                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300"
+                  type="text"
+                  required
+                  value={editingExam.title || ''}
+                  onChange={(e) => setEditingExam({ ...editingExam, title: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
                 />
               </div>
-              <div>
-                <label className="block font-bold mb-1">PG TIU</label>
-                <input
-                  type="number"
-                  value={editingExam.passingGradeTiu ?? 80}
-                  onChange={(e) =>
-                    setEditingExam({ ...editingExam, passingGradeTiu: Number(e.target.value) })
-                  }
-                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300"
-                />
+
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
+                <div>
+                  <label className="block font-bold mb-1">Durasi (Menit)</label>
+                  <input
+                    type="number"
+                    required
+                    min={5}
+                    max={300}
+                    value={editingExam.durationMinutes ?? 100}
+                    onChange={(e) =>
+                      setEditingExam({ ...editingExam, durationMinutes: Number(e.target.value) })
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Batas (0=Bebas)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={editingExam.maxAttempts ?? 0}
+                    onChange={(e) =>
+                      setEditingExam({ ...editingExam, maxAttempts: Number(e.target.value) })
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Status</label>
+                  <select
+                    value={editingExam.status || 'published'}
+                    onChange={(e) =>
+                      setEditingExam({
+                        ...editingExam,
+                        status: e.target.value as 'draft' | 'published',
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                  >
+                    <option value="published">Published</option>
+                    <option value="draft">Draft</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">PG TWK</label>
+                  <input
+                    type="number"
+                    value={editingExam.passingGradeTwk ?? 65}
+                    onChange={(e) =>
+                      setEditingExam({ ...editingExam, passingGradeTwk: Number(e.target.value) })
+                    }
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">PG TIU</label>
+                  <input
+                    type="number"
+                    value={editingExam.passingGradeTiu ?? 80}
+                    onChange={(e) =>
+                      setEditingExam({ ...editingExam, passingGradeTiu: Number(e.target.value) })
+                    }
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">PG TKP</label>
+                  <input
+                    type="number"
+                    value={editingExam.passingGradeTkp ?? 166}
+                    onChange={(e) =>
+                      setEditingExam({ ...editingExam, passingGradeTkp: Number(e.target.value) })
+                    }
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-300"
+                  />
+                </div>
               </div>
-              <div>
-                <label className="block font-bold mb-1">PG TKP</label>
-                <input
-                  type="number"
-                  value={editingExam.passingGradeTkp ?? 166}
-                  onChange={(e) =>
-                    setEditingExam({ ...editingExam, passingGradeTkp: Number(e.target.value) })
-                  }
-                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300"
-                />
+
+              {/* Question Selector from Bank Soal */}
+              <div className="border border-slate-200 rounded-xl p-3.5 bg-slate-50 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-bold text-[#0F172A]">
+                      Pilih Soal dari Bank Soal ({selectedIds.length} soal terpilih)
+                    </div>
+                    <div className="text-[11px] text-slate-600">
+                      TWK: <strong>{selTwk}</strong> · TIU: <strong>{selTiu}</strong> · TKP:{' '}
+                      <strong>{selTkp}</strong> (Maksimal 150 soal per Try Out)
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {customPool.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingExam({
+                            ...editingExam,
+                            questionIds: customPool.slice(0, 150).map((q) => q.id),
+                          })
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-[#2563EB] text-white font-bold text-[11px]"
+                      >
+                        Pakai Soal Tambahan/Import ({customPool.length})
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingExam({
+                          ...editingExam,
+                          questionIds: publishedPool.slice(0, 110).map((q) => q.id),
+                        })
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 font-bold text-[11px] hover:bg-slate-100"
+                    >
+                      Pilih 110 Soal Published
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingExam({
+                          ...editingExam,
+                          questionIds: Array.from(
+                            new Set([...selectedIds, ...modalFiltered.map((q) => q.id)])
+                          ).slice(0, 150),
+                        })
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 font-bold text-[11px] hover:bg-slate-100"
+                    >
+                      + Tambah Hasil Filter
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingExam({ ...editingExam, questionIds: [] })}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-red-200 text-[#EF4444] font-bold text-[11px] hover:bg-red-50"
+                    >
+                      Kosongkan
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    value={examQSearch}
+                    onChange={(e) => setExamQSearch(e.target.value)}
+                    placeholder="Cari ID atau teks soal..."
+                    className="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                  />
+                  <select
+                    value={examQCategory}
+                    onChange={(e) =>
+                      setExamQCategory(e.target.value as 'ALL' | CategoryCode | 'CUSTOM')
+                    }
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                  >
+                    <option value="ALL">Semua Published ({publishedPool.length})</option>
+                    <option value="CUSTOM">Tambahan / Import ({customPool.length})</option>
+                    <option value="TWK">TWK</option>
+                    <option value="TIU">TIU</option>
+                    <option value="TKP">TKP</option>
+                  </select>
+                </div>
+
+                <div className="max-h-60 overflow-y-auto bg-white border border-slate-200 rounded-lg divide-y divide-slate-100">
+                  {modalFiltered.length === 0 ? (
+                    <div className="p-4 text-center text-slate-500">
+                      Tidak ada soal published yang cocok dengan filter.
+                    </div>
+                  ) : (
+                    modalFiltered.map((q) => {
+                      const checked = selectedSet.has(q.id);
+                      return (
+                        <label
+                          key={q.id}
+                          className={`flex items-start gap-2.5 p-2.5 cursor-pointer hover:bg-slate-50 ${
+                            checked ? 'bg-blue-50/50' : ''
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleExamQ(q.id)}
+                            className="mt-0.5 rounded border-slate-300 text-[#2563EB]"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono-num text-[11px] text-slate-500">
+                                {q.id}
+                              </span>
+                              <span className="font-bold text-[#2563EB]">{q.category}</span>
+                              <span className="text-slate-500 truncate">{q.subcategory}</span>
+                              {!isSeedQuestionId(q.id) && (
+                                <span className="px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 text-[10px] font-bold">
+                                  Baru/Import
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-slate-700 line-clamp-1 mt-0.5">{q.prompt}</p>
+                          </div>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
               </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setExamModalOpen(false)}
-                className="px-4 py-2 rounded-xl bg-slate-100 font-bold"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-xl bg-[#2563EB] text-white font-bold"
-              >
-                Simpan Try Out
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setExamModalOpen(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 font-bold"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-[#2563EB] text-white font-bold"
+                >
+                  Simpan Try Out ({selectedIds.length} Soal)
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
 
       {/* Voucher Editor Modal */}
       {voucherModalOpen && editingVoucher && (
@@ -2908,6 +3436,36 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                 className="px-4 py-2 rounded-xl bg-[#EF4444] text-white font-bold disabled:opacity-50"
               >
                 {savingRanking ? 'Menghapus...' : 'Ya, Hapus'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Question Confirmation Modal */}
+      {deletingQuestion && (
+        <div className="fixed inset-0 z-[95] flex items-center justify-center bg-[#0F172A]/60 p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-sm w-full p-6 space-y-4 text-xs">
+            <h3 className="text-base font-extrabold text-[#0F172A]">Hapus Soal dari Bank Soal?</h3>
+            <p className="text-slate-600 leading-relaxed">
+              Anda yakin ingin menghapus soal{' '}
+              <strong className="font-mono-num">{deletingQuestion.id}</strong> ({deletingQuestion.category})?
+              Soal ini juga akan dilepas dari daftar paket Try Out terkait.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeletingQuestion(null)}
+                className="px-4 py-2 rounded-xl bg-slate-100 font-bold"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteQuestion}
+                className="px-4 py-2 rounded-xl bg-[#EF4444] text-white font-bold"
+              >
+                Ya, Hapus Soal
               </button>
             </div>
           </div>

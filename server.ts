@@ -288,18 +288,35 @@ async function createServer() {
       const publicList: QuestionPublic[] = [];
       const privMap: Record<string, QuestionPrivateAnswer> = {};
 
-      for (const qid of qIds) {
-        const seed = seedMap.get(qid);
-        if (seed) {
-          publicList.push(seed);
-          if (seed.privateAnswer) privMap[qid] = seed.privateAnswer;
-        } else if (req.rawIdToken) {
-          const [qDoc, pDoc] = await Promise.all([
-            fetchFirestoreDocWithUserToken('questions', qid, req.rawIdToken),
-            fetchFirestoreDocWithUserToken('question_answers_private', qid, req.rawIdToken),
-          ]);
-          if (qDoc) publicList.push(qDoc as unknown as QuestionPublic);
-          if (pDoc) privMap[qid] = pDoc as unknown as QuestionPrivateAnswer;
+      const chunkSize = 25;
+      for (let i = 0; i < qIds.length; i += chunkSize) {
+        const slice = qIds.slice(i, i + chunkSize);
+        const fetched = await Promise.all(
+          slice.map(async (qid) => {
+            const seed = seedMap.get(qid);
+            if (!req.rawIdToken) {
+              return { qid, qDoc: null, pDoc: null, seed };
+            }
+            const [qDoc, pDoc] = await Promise.all([
+              fetchFirestoreDocWithUserToken('questions', qid, req.rawIdToken),
+              fetchFirestoreDocWithUserToken('question_answers_private', qid, req.rawIdToken),
+            ]);
+            return { qid, qDoc, pDoc, seed };
+          })
+        );
+
+        for (const { qid, qDoc, pDoc, seed } of fetched) {
+          if (qDoc) {
+            publicList.push(qDoc as unknown as QuestionPublic);
+          } else if (seed) {
+            publicList.push(seed);
+          }
+
+          if (pDoc) {
+            privMap[qid] = pDoc as unknown as QuestionPrivateAnswer;
+          } else if (seed?.privateAnswer) {
+            privMap[qid] = seed.privateAnswer;
+          }
         }
       }
 

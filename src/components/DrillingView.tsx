@@ -34,12 +34,48 @@ export function DrillingView() {
   const [useTimer, setUseTimer] = useState<boolean>(true);
   const [filterMode, setFilterMode] = useState<'all' | 'favorites' | 'wrong'>('all');
 
+  const [questionPool, setQuestionPool] = useState<QuestionCombined[]>(SEED_QUESTIONS_110);
   const [bookmarks, setBookmarks] = useState<Record<string, BookmarkItem>>({});
   const [sessionActive, setSessionActive] = useState(false);
   const [sessionQuestions, setSessionQuestions] = useState<QuestionCombined[]>([]);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, OptionLetter>>({});
   const [secondsLeft, setSecondsLeft] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    async function loadBankSoal() {
+      try {
+        const [qSnap, pSnap] = await Promise.all([
+          getDocs(query(collection(db, 'questions'), where('status', '==', 'published'))),
+          getDocs(query(collection(db, 'question_answers_private'), where('isFreeDrilling', '==', true))),
+        ]);
+        if (!active || qSnap.empty) return;
+        const privMap = new Map<string, QuestionCombined['privateAnswer']>();
+        pSnap.docs.forEach((d) => {
+          privMap.set(d.id, d.data() as QuestionCombined['privateAnswer']);
+        });
+        const seedPrivMap = new Map<string, QuestionCombined['privateAnswer']>();
+        SEED_QUESTIONS_110.forEach((s) => {
+          if (s.privateAnswer) seedPrivMap.set(s.id, s.privateAnswer);
+        });
+        const loaded: QuestionCombined[] = qSnap.docs.map((d) => {
+          const pub = d.data() as QuestionCombined;
+          return {
+            ...pub,
+            privateAnswer: privMap.get(pub.id) || seedPrivMap.get(pub.id),
+          };
+        });
+        if (loaded.length > 0) setQuestionPool(loaded);
+      } catch {
+        // Keep SEED_QUESTIONS_110 fallback
+      }
+    }
+    loadBankSoal();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!user) return;
@@ -78,7 +114,7 @@ export function DrillingView() {
   }, [category]);
 
   const startDrilling = () => {
-    let pool = [...SEED_QUESTIONS_110];
+    let pool = [...questionPool];
     if (category !== 'ALL') {
       pool = pool.filter((q) => q.category === category);
     }

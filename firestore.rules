@@ -386,7 +386,7 @@ service cloud.firestore {
       allow get: if isValidId(questionId) && (resource.data.status == 'published' || isAdmin());
       allow list: if resource.data.status == 'published' || isAdmin();
       allow create, update: if isValidId(questionId) && isAdmin() && isValidQuestionPublic(incoming(), questionId);
-      allow delete: if isSuperAdmin();
+      allow delete: if isAdmin();
     }
 
     // 7. question_answers_private (Strictly separated! No reading before exam completion unless free drilling or Admin)
@@ -398,7 +398,7 @@ service cloud.firestore {
       );
       allow list: if isAdmin() || resource.data.isFreeDrilling == true;
       allow create, update: if isValidId(questionId) && isAdmin() && isValidQuestionPrivate(incoming(), questionId);
-      allow delete: if isSuperAdmin();
+      allow delete: if isAdmin();
     }
 
     // 8. categories

@@ -269,21 +269,47 @@ export function ParticipantDashboard({
     const seedPubMap = new Map<string, QuestionPublic>(
       SEED_QUESTIONS_110.map(({ privateAnswer: _p, ...pub }) => [pub.id, pub])
     );
-    const examObj = exams.find((e) => e.id === res.examId);
-    const qIds = examObj?.questionIds || Array.from(seedPubMap.keys());
-    const qs = qIds.map((id) => seedPubMap.get(id)).filter(Boolean) as QuestionPublic[];
+
+    const fsPubMap = new Map<string, QuestionPublic>();
+    try {
+      const qSnap = await getDocs(
+        query(collection(db, 'questions'), where('status', '==', 'published'))
+      );
+      qSnap.docs.forEach((d) => {
+        const q = d.data() as QuestionPublic;
+        fsPubMap.set(q.id, q);
+      });
+    } catch {
+      // Fallback to seedPubMap
+    }
 
     let userAns: Record<string, OptionLetter | ''> = {};
+    let attemptOrder: string[] = [];
     try {
       const attSnap = await getDocs(
         query(collection(db, 'exam_attempts'), where('id', '==', res.attemptId))
       );
       if (!attSnap.empty) {
-        userAns = attSnap.docs[0].data().answers || {};
+        const attData = attSnap.docs[0].data();
+        userAns = attData.answers || {};
+        if (Array.isArray(attData.questionOrder)) {
+          attemptOrder = attData.questionOrder;
+        }
       }
     } catch {
       // ignore
     }
+
+    const examObj = exams.find((e) => e.id === res.examId);
+    const qIds =
+      attemptOrder.length > 0
+        ? attemptOrder
+        : examObj?.questionIds && examObj.questionIds.length > 0
+          ? examObj.questionIds
+          : Array.from(fsPubMap.size > 0 ? fsPubMap.keys() : seedPubMap.keys());
+    const qs = qIds
+      .map((id) => fsPubMap.get(id) || seedPubMap.get(id))
+      .filter(Boolean) as QuestionPublic[];
 
     onViewResult({ result: res, questions: qs, answers: userAns });
   };
@@ -333,6 +359,10 @@ export function ParticipantDashboard({
   const renderExamCard = (ex: ExamConfig) => {
     const unlocked = hasExamAccess(ex);
     const parentPkg = packages.find((p) => p.id === ex.packageId);
+    const usedCount = results.filter((r) => r.examId === ex.id).length;
+    const isAdminUser = role === 'ADMIN' || role === 'SUPER_ADMIN';
+    const remaining = ex.maxAttempts > 0 ? Math.max(0, ex.maxAttempts - usedCount) : null;
+    const exhausted = !isAdminUser && ex.maxAttempts > 0 && remaining === 0;
 
     return (
       <div
@@ -348,20 +378,35 @@ export function ParticipantDashboard({
           </div>
           <h3 className="mt-2 text-base font-bold text-[#0F172A]">{ex.title}</h3>
           <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">{ex.description}</p>
-          <div className="mt-3 text-[11px] text-slate-500">
-            Passing Grade: TWK {ex.passingGradeTwk} · TIU {ex.passingGradeTiu} · TKP{' '}
-            {ex.passingGradeTkp}
+          <div className="mt-3 text-[11px] text-slate-500 space-y-0.5">
+            <div>
+              Passing Grade: TWK {ex.passingGradeTwk} · TIU {ex.passingGradeTiu} · TKP{' '}
+              {ex.passingGradeTkp}
+            </div>
+            <div>
+              Kesempatan:{' '}
+              <strong className="text-[#0F172A]">
+                {ex.maxAttempts > 0
+                  ? `${usedCount}/${ex.maxAttempts}x terpakai (sisa ${remaining}x)`
+                  : 'Tanpa Batas'}
+              </strong>
+            </div>
           </div>
         </div>
 
         {unlocked ? (
           <button
             type="button"
+            disabled={exhausted}
             onClick={() => onStartExam(ex)}
-            className="w-full py-2.5 px-4 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+            className="w-full py-2.5 px-4 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
           >
             <Play className="w-3.5 h-3.5" />
-            Mulai Try Out
+            {exhausted
+              ? `Batas ${ex.maxAttempts}x Pengerjaan Tercapai`
+              : ex.maxAttempts > 0 && !isAdminUser
+                ? `Mulai Try Out (Sisa ${remaining}x)`
+                : 'Mulai Try Out'}
           </button>
         ) : (
           <button

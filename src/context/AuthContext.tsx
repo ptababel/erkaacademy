@@ -137,7 +137,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       (snap) => {
         if (!snap.empty) {
           const list = snap.docs
-            .map((d) => d.data() as PackageItem)
+            .map((d) => {
+              const pkg = d.data() as PackageItem;
+              if (pkg.id === 'pkg_gratis' && pkg.maxAttempts === 1) {
+                return {
+                  ...pkg,
+                  maxAttempts: 3,
+                  bonusList: (pkg.bonusList || []).map((b) =>
+                    b === 'Maksimal 1x pengerjaan' ? 'Maksimal 3x pengerjaan' : b
+                  ),
+                };
+              }
+              return pkg;
+            })
             .sort((a, b) => (a.orderIndex ?? 99) - (b.orderIndex ?? 99));
           setPackages(list);
         }
@@ -151,7 +163,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       query(collection(db, 'exams'), where('status', '==', 'published')),
       (snap) => {
         if (!snap.empty) {
-          const list = snap.docs.map((d) => d.data() as ExamConfig);
+          const list = snap.docs.map((d) => {
+            const ex = d.data() as ExamConfig;
+            if (ex.id === 'exam_gratis_1' && ex.maxAttempts === 1) {
+              return { ...ex, maxAttempts: 3 };
+            }
+            return ex;
+          });
           setExams(list);
         }
       },

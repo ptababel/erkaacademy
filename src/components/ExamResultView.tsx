@@ -89,19 +89,40 @@ export function ExamResultView({
         if (q.privateAnswer) seedPriv.set(q.id, q.privateAnswer);
       });
 
+      const fsPriv = new Map<string, QuestionPrivateAnswer>();
+      try {
+        const freePrivSnap = await getDocs(
+          query(collection(db, 'question_answers_private'), where('isFreeDrilling', '==', true))
+        );
+        freePrivSnap.docs.forEach((d) => {
+          fsPriv.set(d.id, d.data() as QuestionPrivateAnswer);
+        });
+      } catch {
+        // Fallback to per-doc lookup below
+      }
+
+      const missingIds = questions.filter((q) => !fsPriv.has(q.id)).map((q) => q.id);
+      if (missingIds.length > 0) {
+        await Promise.all(
+          missingIds.map(async (qid) => {
+            try {
+              const snap = await getDoc(doc(db, 'question_answers_private', qid));
+              if (snap.exists()) {
+                fsPriv.set(qid, snap.data() as QuestionPrivateAnswer);
+              }
+            } catch {
+              // Protected by security rules if user hasn't unlocked
+            }
+          })
+        );
+      }
+
       const resolved: Record<string, QuestionPrivateAnswer> = {};
       for (const q of questions) {
-        if (seedPriv.has(q.id)) {
+        if (fsPriv.has(q.id)) {
+          resolved[q.id] = fsPriv.get(q.id)!;
+        } else if (seedPriv.has(q.id)) {
           resolved[q.id] = seedPriv.get(q.id)!;
-        } else {
-          try {
-            const snap = await getDoc(doc(db, 'question_answers_private', q.id));
-            if (snap.exists()) {
-              resolved[q.id] = snap.data() as QuestionPrivateAnswer;
-            }
-          } catch {
-            // Protected by security rules if user hasn't unlocked
-          }
         }
       }
       setPrivateMap(resolved);

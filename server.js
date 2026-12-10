@@ -167,9 +167,9 @@ var DEFAULT_PACKAGES = [
       "Simulasi antarmuka CAT CPNS",
       "Timer real-time 100 menit",
       "Nilai otomatis TWK, TIU, TKP",
-      "Maksimal 1x pengerjaan"
+      "Maksimal 3x pengerjaan"
     ],
-    maxAttempts: 1,
+    maxAttempts: 3,
     validityDays: null,
     isLifetime: true,
     isActive: true,
@@ -1159,7 +1159,7 @@ var DEFAULT_EXAMS = [
     passingGradeTiu: 80,
     passingGradeTkp: 166,
     isFree: true,
-    maxAttempts: 1,
+    maxAttempts: 3,
     allowDiscussion: true,
     shuffleQuestions: false,
     shuffleOptions: false,
@@ -1520,18 +1520,33 @@ async function createServer() {
       const seedMap = new Map(SEED_QUESTIONS_110.map((q) => [q.id, q]));
       const publicList = [];
       const privMap = {};
-      for (const qid of qIds) {
-        const seed = seedMap.get(qid);
-        if (seed) {
-          publicList.push(seed);
-          if (seed.privateAnswer) privMap[qid] = seed.privateAnswer;
-        } else if (req.rawIdToken) {
-          const [qDoc, pDoc] = await Promise.all([
-            fetchFirestoreDocWithUserToken("questions", qid, req.rawIdToken),
-            fetchFirestoreDocWithUserToken("question_answers_private", qid, req.rawIdToken)
-          ]);
-          if (qDoc) publicList.push(qDoc);
-          if (pDoc) privMap[qid] = pDoc;
+      const chunkSize = 25;
+      for (let i = 0; i < qIds.length; i += chunkSize) {
+        const slice = qIds.slice(i, i + chunkSize);
+        const fetched = await Promise.all(
+          slice.map(async (qid) => {
+            const seed = seedMap.get(qid);
+            if (!req.rawIdToken) {
+              return { qid, qDoc: null, pDoc: null, seed };
+            }
+            const [qDoc, pDoc] = await Promise.all([
+              fetchFirestoreDocWithUserToken("questions", qid, req.rawIdToken),
+              fetchFirestoreDocWithUserToken("question_answers_private", qid, req.rawIdToken)
+            ]);
+            return { qid, qDoc, pDoc, seed };
+          })
+        );
+        for (const { qid, qDoc, pDoc, seed } of fetched) {
+          if (qDoc) {
+            publicList.push(qDoc);
+          } else if (seed) {
+            publicList.push(seed);
+          }
+          if (pDoc) {
+            privMap[qid] = pDoc;
+          } else if (seed?.privateAnswer) {
+            privMap[qid] = seed.privateAnswer;
+          }
         }
       }
       const safeAnswers = {};
