@@ -3,12 +3,16 @@ import {
   Award,
   BarChart3,
   BookOpen,
+  Building2,
+  CalendarClock,
   CheckCircle2,
   ChevronDown,
   Clock,
   FileCheck2,
+  Lock,
   Menu,
   MessageCircle,
+  Play,
   ShieldAlert,
   Sparkles,
   Trophy,
@@ -17,9 +21,9 @@ import {
 import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useAuth } from '../context/AuthContext';
-import { DEFAULT_FAQ } from '../data/seedData';
-import { formatDurationID } from '../utils/formatters';
-import { sortLeaderboardEntries } from '../utils/skdScoring';
+import { DEFAULT_EXAMS, DEFAULT_FAQ } from '../data/seedData';
+import { formatCountdownLongID, formatDurationID, formatWIB } from '../utils/formatters';
+import { getExamAccessWindowState, sortLeaderboardEntries } from '../utils/skdScoring';
 import { PricingCatalog } from './PricingCatalog';
 import type { LeaderboardEntry, PackageItem } from '../types';
 
@@ -28,6 +32,8 @@ interface LandingPageProps {
   onGoDashboard: () => void;
   onGoAdmin: () => void;
   onTryFreeCat: () => void;
+  onTryAkbar?: () => void;
+  serverOffsetMs?: number;
   onSelectBuyPackage: (pkg: PackageItem) => void;
 }
 
@@ -36,13 +42,24 @@ export function LandingPage({
   onGoDashboard,
   onGoAdmin,
   onTryFreeCat,
+  onTryAkbar,
+  serverOffsetMs = 0,
   onSelectBuyPackage,
 }: LandingPageProps) {
-  const { user, role, packages, entitlements, appSettings, testimonials } = useAuth();
+  const { user, role, packages, exams, entitlements, appSettings, testimonials } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [legalModal, setLegalModal] = useState<'privacy' | 'terms' | null>(null);
   const [topLeaderboard, setTopLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now() + serverOffsetMs);
+
+  useEffect(() => {
+    setNowMs(Date.now() + serverOffsetMs);
+    const timer = setInterval(() => {
+      setNowMs(Date.now() + serverOffsetMs);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [serverOffsetMs]);
 
   useEffect(() => {
     const q = query(
@@ -65,10 +82,15 @@ export function LandingPage({
 
   const ownedPackageIds = entitlements.map((e) => e.packageId);
 
+  const akbarExam =
+    exams.find((e) => e.examType === 'SKD_AKBAR' || e.id === 'exam_tryout_akbar_2026') ||
+    DEFAULT_EXAMS.find((e) => e.id === 'exam_tryout_akbar_2026');
+  const akbarWindow = akbarExam ? getExamAccessWindowState(akbarExam, nowMs) : null;
+
   const navLinks = [
     { label: 'Beranda', href: '#beranda' },
+    { label: 'Try Out Akbar', href: '#tryout-akbar' },
     { label: 'Try Out SKD', href: '#tryout-skd' },
-    { label: 'Try Out FR', href: '#paket-belajar' },
     { label: 'Bank Soal', href: '#bank-soal' },
     { label: 'Ranking', href: '#ranking' },
     { label: 'Paket Belajar', href: '#paket-belajar' },
@@ -328,6 +350,109 @@ export function LandingPage({
         </div>
       </section>
 
+      {/* Try Out Akbar Se-Indonesia Event Section */}
+      {akbarExam && akbarWindow && (
+        <section id="tryout-akbar" className="bg-slate-900 text-white border-b border-slate-800">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 lg:py-12">
+            <div className="rounded-2xl border border-blue-500/30 bg-gradient-to-br from-[#0F172A] via-[#1E3A8A]/70 to-[#0F172A] p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+              <div className="lg:col-span-8 space-y-3">
+                <p className="text-xs font-bold uppercase tracking-wider text-teal-300">
+                  Event Nasional Serentak · Gratis Se-Indonesia
+                </p>
+                <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+                  {akbarExam.title}
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-200 leading-relaxed max-w-2xl">
+                  {akbarExam.description}
+                </p>
+                <div className="pt-1 flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-200">
+                  <span className="inline-flex items-center gap-1.5">
+                    <CalendarClock className="w-4 h-4 text-teal-300 shrink-0" />
+                    <strong>Jadwal:</strong> 17 Desember 2026 · 08.00 – 20.00 WIB
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Building2 className="w-4 h-4 text-blue-300 shrink-0" />
+                    <strong>Syarat Mulai:</strong> Wajib isi instansi CPNS tujuan
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Clock className="w-4 h-4 text-amber-300 shrink-0" />
+                    <strong>{akbarExam.totalQuestions} Soal</strong> · {akbarExam.durationMinutes} Menit
+                  </span>
+                </div>
+              </div>
+
+              <div className="lg:col-span-4 bg-white/10 backdrop-blur-xs rounded-2xl border border-white/15 p-5 space-y-3.5 text-center">
+                {akbarWindow.status === 'upcoming' ? (
+                  <>
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300 flex items-center justify-center gap-1.5">
+                      <Lock className="w-3.5 h-3.5" />
+                      Akses Terkunci Sebelum Jadwal
+                    </div>
+                    <div
+                      data-testid="akbar-countdown"
+                      className="text-2xl sm:text-3xl font-extrabold font-mono-num text-white tabular-nums"
+                    >
+                      {formatCountdownLongID(akbarWindow.remainingToStartMs)}
+                    </div>
+                    <p className="text-[11px] text-slate-300">
+                      Dibuka otomatis pada {formatWIB(akbarWindow.startAtMs)}
+                    </p>
+                    <button
+                      type="button"
+                      disabled
+                      className="w-full py-3 px-4 rounded-xl bg-slate-700/70 text-slate-300 text-xs font-bold inline-flex items-center justify-center gap-2 cursor-not-allowed border border-slate-600"
+                    >
+                      <Lock className="w-4 h-4" />
+                      Belum Bisa Diakses (17 Des 08.00 WIB)
+                    </button>
+                  </>
+                ) : akbarWindow.status === 'open' ? (
+                  <>
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-teal-300">
+                      Try Out Akbar Sedang Dibuka
+                    </div>
+                    <div
+                      data-testid="akbar-countdown"
+                      className="text-2xl sm:text-3xl font-extrabold font-mono-num text-white tabular-nums"
+                    >
+                      {formatCountdownLongID(akbarWindow.remainingToEndMs)}
+                    </div>
+                    <p className="text-[11px] text-slate-300">
+                      Ditutup pada {formatWIB(akbarWindow.endAtMs)}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => (onTryAkbar ? onTryAkbar() : onTryFreeCat())}
+                      className="w-full py-3 px-4 rounded-xl bg-[#14B8A6] hover:bg-[#0D9488] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors"
+                    >
+                      <Play className="w-4 h-4" />
+                      Ikuti Try Out Akbar
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
+                      Periode Event Berakhir
+                    </div>
+                    <p className="text-xs text-slate-300">
+                      Pelaksanaan Try Out Akbar ditutup pada {formatWIB(akbarWindow.endAtMs)}.
+                    </p>
+                    <button
+                      type="button"
+                      disabled
+                      className="w-full py-3 px-4 rounded-xl bg-slate-700/70 text-slate-300 text-xs font-bold inline-flex items-center justify-center gap-2 cursor-not-allowed border border-slate-600"
+                    >
+                      <Lock className="w-4 h-4" />
+                      Try Out Akbar Ditutup
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Keunggulan Produk */}
       <section id="tryout-skd" className="max-w-7xl mx-auto px-4 sm:px-6 py-14 lg:py-18">
         <div className="max-w-2xl">
@@ -473,7 +598,14 @@ export function LandingPage({
                   {topLeaderboard.map((entry, idx) => (
                     <tr key={entry.id} className="hover:bg-slate-50/70">
                       <td className="py-3 px-4 font-bold tabular-nums text-[#0F172A]">#{idx + 1}</td>
-                      <td className="py-3 px-4 font-semibold text-[#0F172A]">{entry.displayName}</td>
+                      <td className="py-3 px-4 font-semibold text-[#0F172A]">
+                        <div>{entry.displayName}</div>
+                        {entry.targetAgency && (
+                          <div className="text-[11px] font-normal text-slate-500">
+                            {entry.targetAgency}
+                          </div>
+                        )}
+                      </td>
                       <td className="py-3 px-4 text-xs text-slate-600">{entry.examTitle}</td>
                       <td className="py-3 px-4 text-right tabular-nums">{entry.twkScore}</td>
                       <td className="py-3 px-4 text-right tabular-nums">{entry.tiuScore}</td>

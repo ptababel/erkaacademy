@@ -3,12 +3,15 @@ import {
   AlertTriangle,
   ArrowLeft,
   BookOpen,
+  Building2,
+  CalendarClock,
   CheckCircle2,
   ChevronLeft,
   Clock,
   Eraser,
   Flag,
   Grid,
+  Lock,
   Play,
   Send,
   WifiOff,
@@ -29,10 +32,14 @@ import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from './Toast';
 import { ConfirmModal } from './ConfirmModal';
-import { formatCountdown } from '../utils/formatters';
+import { formatCountdown, formatCountdownLongID, formatWIB } from '../utils/formatters';
 import {
+  CPNS_AGENCY_OPTIONS,
   computeRemainingSeconds,
   evaluateSkdAttempt,
+  getExamAccessWindowState,
+  isValidTargetAgency,
+  normalizeTargetAgency,
   shouldUpdateLeaderboard,
 } from '../utils/skdScoring';
 import { SEED_QUESTIONS_110 } from '../data/seedData';
@@ -63,7 +70,7 @@ export function CatExamInterface({
   onExit,
   onCompleted,
 }: CatExamInterfaceProps) {
-  const { user, profile, role, appSettings, getIdToken } = useAuth();
+  const { user, profile, role, appSettings, getIdToken, updateProfileData } = useAuth();
   const { showToast } = useToast();
 
   const [examStarted, setExamStarted] = useState(false);
@@ -77,6 +84,20 @@ export function CatExamInterface({
   );
   const [sessionSignature, setSessionSignature] = useState<string>('');
   const [serverOffsetMs, setServerOffsetMs] = useState<number>(0);
+  const [briefingNowMs, setBriefingNowMs] = useState<number>(() => Date.now());
+
+  const [agencyPreset, setAgencyPreset] = useState<string>(() => {
+    const initial = profile?.targetAgency || '';
+    if (!initial) return '';
+    return CPNS_AGENCY_OPTIONS.includes(initial) ? initial : 'LAINNYA';
+  });
+  const [customAgency, setCustomAgency] = useState<string>(() => {
+    const initial = profile?.targetAgency || '';
+    return initial && !CPNS_AGENCY_OPTIONS.includes(initial) ? initial : '';
+  });
+  const [activeTargetAgency, setActiveTargetAgency] = useState<string>(
+    normalizeTargetAgency(profile?.targetAgency)
+  );
 
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, OptionLetter | ''>>({});
@@ -97,6 +118,45 @@ export function CatExamInterface({
     m1: false,
   });
   const submittedOnceRef = useRef(false);
+
+  useEffect(() => {
+    const saved = profile?.targetAgency || '';
+    if (!saved) return;
+    if (CPNS_AGENCY_OPTIONS.includes(saved)) {
+      setAgencyPreset(saved);
+      setCustomAgency('');
+    } else {
+      setAgencyPreset('LAINNYA');
+      setCustomAgency(saved);
+    }
+    setActiveTargetAgency((prev) => prev || normalizeTargetAgency(saved));
+  }, [profile?.targetAgency]);
+
+  // Sync server clock offset on mount for pre-exam schedule verification
+  useEffect(() => {
+    let active = true;
+    fetch('/api/server-time')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (active && json && typeof json.serverTimeMs === 'number') {
+          const offset = json.serverTimeMs - Date.now();
+          setServerOffsetMs(offset);
+          setBriefingNowMs(Date.now() + offset);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (examStarted) return;
+    const t = setInterval(() => {
+      setBriefingNowMs(Date.now() + serverOffsetMs);
+    }, 1000);
+    return () => clearInterval(t);
+  }, [examStarted, serverOffsetMs]);
 
   // Track online/offline state
   useEffect(() => {
@@ -133,6 +193,19 @@ export function CatExamInterface({
         }
         if (!active) return;
         setServerOffsetMs(offset);
+
+        const nowServerCheck = Date.now() + offset;
+        const scheduleWindow = getExamAccessWindowState(exam, nowServerCheck);
+        if (!isDemoMode && scheduleWindow.status !== 'open') {
+          showToast(
+            scheduleWindow.status === 'upcoming'
+              ? `Try Out belum dibuka. Akses dimulai ${formatWIB(exam.startAtMs)}.`
+              : `Periode pelaksanaan Try Out telah berakhir pada ${formatWIB(exam.endAtMs)}.`,
+            'warning'
+          );
+          onExit();
+          return;
+        }
 
         // 2. Load questions (never fetch question_answers_private during exam!)
         const seedPubMap = new Map<string, QuestionPublic>(
@@ -279,6 +352,12 @@ export function CatExamInterface({
             },
             body: JSON.stringify({ examId: exam.id, attemptId: newAttemptId }),
           });
+          if (startResp.status === 403) {
+            const errJson = await startResp.json().catch(() => null);
+            showToast(errJson?.error || 'Try Out belum dapat diakses saat ini.', 'warning');
+            onExit();
+            return;
+          }
           if (startResp.ok) {
             const startJson = await startResp.json();
             sAt = startJson.startedAtMs;
@@ -295,10 +374,14 @@ export function CatExamInterface({
           : loadedQuestions;
 
         const nextAttemptNum = completedCount + 1;
+        const resolvedAttemptAgency = normalizeTargetAgency(
+          activeTargetAgency || profile?.targetAgency
+        );
         const newAttempt: ExamAttempt = {
           id: newAttemptId,
           userId: user.uid,
           userName: profile?.fullName || user.displayName || 'Peserta',
+          ...(resolvedAttemptAgency ? { targetAgency: resolvedAttemptAgency } : {}),
           examId: exam.id,
           examTitle: exam.title,
           examVersion: exam.version || 1,
@@ -340,7 +423,19 @@ export function CatExamInterface({
     return () => {
       active = false;
     };
-  }, [exam, examStarted, getIdToken, isDemoMode, onExit, profile?.fullName, role, showToast, user]);
+  }, [
+    activeTargetAgency,
+    exam,
+    examStarted,
+    getIdToken,
+    isDemoMode,
+    onExit,
+    profile?.fullName,
+    profile?.targetAgency,
+    role,
+    showToast,
+    user,
+  ]);
 
   // Auto-save helper to Firestore
   const persistProgress = useCallback(
@@ -531,12 +626,14 @@ export function CatExamInterface({
         const resultId = `res_${attemptId}`;
         const rawName = profile?.fullName || user.displayName || user.email?.split('@')[0] || 'Peserta SKD';
         const displayName = rawName.trim().slice(0, 80) || 'Peserta SKD';
+        const finalAgency = normalizeTargetAgency(activeTargetAgency || profile?.targetAgency);
 
         const finalResult: ExamResult = {
           id: resultId,
           attemptId,
           userId: user.uid,
           userName: displayName,
+          ...(finalAgency ? { targetAgency: finalAgency } : {}),
           examId: exam.id,
           examTitle: exam.title,
           packageId: exam.packageId,
@@ -591,6 +688,7 @@ export function CatExamInterface({
             packageId: exam.packageId,
             userId: user.uid,
             displayName,
+            ...(finalAgency ? { targetAgency: finalAgency } : {}),
             twkScore: summary.twkScore,
             tiuScore: summary.tiuScore,
             tkpScore: summary.tkpScore,
@@ -608,6 +706,7 @@ export function CatExamInterface({
           await updateDoc(lbRef, {
             examTitle: exam.title,
             displayName,
+            ...(finalAgency ? { targetAgency: finalAgency } : {}),
             twkScore: summary.twkScore,
             tiuScore: summary.tiuScore,
             tkpScore: summary.tkpScore,
@@ -626,6 +725,7 @@ export function CatExamInterface({
       }
     },
     [
+      activeTargetAgency,
       answers,
       attemptId,
       attemptNumber,
@@ -636,6 +736,7 @@ export function CatExamInterface({
       isDemoMode,
       onCompleted,
       profile?.fullName,
+      profile?.targetAgency,
       questions,
       serverOffsetMs,
       sessionSignature,
@@ -720,9 +821,53 @@ export function CatExamInterface({
   };
 
   if (!examStarted) {
+    const briefingWindow = getExamAccessWindowState(exam, briefingNowMs);
+    const scheduleLocked = !isDemoMode && briefingWindow.status !== 'open';
+    const agencyRequired = Boolean(exam.requireTargetAgency || exam.examType === 'SKD_AKBAR');
+    const resolvedAgency =
+      agencyPreset === 'LAINNYA'
+        ? normalizeTargetAgency(customAgency)
+        : normalizeTargetAgency(agencyPreset);
+    const agencyValid = !agencyRequired || isValidTargetAgency(resolvedAgency);
+
+    const handleManualStart = async () => {
+      if (scheduleLocked) {
+        showToast(
+          briefingWindow.status === 'upcoming'
+            ? `Try Out belum dibuka. Akses dimulai ${formatWIB(exam.startAtMs)}.`
+            : `Periode pelaksanaan Try Out telah berakhir pada ${formatWIB(exam.endAtMs)}.`,
+          'warning'
+        );
+        return;
+      }
+      if (agencyRequired && !isValidTargetAgency(resolvedAgency)) {
+        showToast(
+          'Wajib mengisi Instansi CPNS yang akan dituju (minimal 3 karakter) sebelum memulai.',
+          'warning'
+        );
+        return;
+      }
+
+      if (resolvedAgency) {
+        setActiveTargetAgency(resolvedAgency);
+        if (!isDemoMode && user && resolvedAgency !== normalizeTargetAgency(profile?.targetAgency)) {
+          try {
+            await updateProfileData({
+              fullName: profile?.fullName || user.displayName || 'Peserta SKD',
+              whatsapp: profile?.whatsapp || '',
+              targetAgency: resolvedAgency,
+            });
+          } catch {
+            // Non-blocking; targetAgency will still be persisted on attempt & result
+          }
+        }
+      }
+      setExamStarted(true);
+    };
+
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-4 sm:p-6">
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm max-w-xl w-full p-6 sm:p-8 space-y-6">
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm max-w-xl w-full p-6 sm:p-8 space-y-5">
           <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-4">
             <div className="flex items-center gap-3">
               <img
@@ -745,6 +890,33 @@ export function CatExamInterface({
             <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">{exam.description}</p>
           )}
 
+          {(exam.startAtMs || exam.endAtMs) && (
+            <div
+              className={`rounded-xl border p-3.5 text-xs space-y-1 ${
+                scheduleLocked
+                  ? 'bg-amber-50 border-amber-200 text-amber-900'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              }`}
+            >
+              <div className="font-bold flex items-center gap-1.5">
+                <CalendarClock className="w-4 h-4 shrink-0" />
+                <span>
+                  Jadwal Pelaksanaan: {exam.startAtMs ? formatWIB(exam.startAtMs) : 'Sekarang'} –{' '}
+                  {exam.endAtMs ? formatWIB(exam.endAtMs) : 'Selesai'}
+                </span>
+              </div>
+              {briefingWindow.status === 'upcoming' && (
+                <div className="font-mono-num">
+                  Akses masih terkunci. Dibuka dalam{' '}
+                  <strong>{formatCountdownLongID(briefingWindow.remainingToStartMs)}</strong>.
+                </div>
+              )}
+              {briefingWindow.status === 'ended' && (
+                <div>Periode pelaksanaan Try Out telah berakhir.</div>
+              )}
+            </div>
+          )}
+
           <div className="grid grid-cols-3 gap-3 text-center">
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
               <div className="text-[11px] text-slate-500 font-medium">Jumlah Soal</div>
@@ -765,6 +937,47 @@ export function CatExamInterface({
               </div>
             </div>
           </div>
+
+          {agencyRequired && (
+            <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-4 space-y-2.5 text-xs">
+              <label className="font-bold text-[#0F172A] flex items-center gap-1.5">
+                <Building2 className="w-4 h-4 text-[#2563EB]" />
+                <span>
+                  Instansi CPNS yang Dipilih <span className="text-[#EF4444]">* (Wajib)</span>
+                </span>
+              </label>
+              <select
+                value={agencyPreset}
+                onChange={(e) => setAgencyPreset(e.target.value)}
+                data-testid="cpns-agency-select"
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-medium text-[#0F172A]"
+              >
+                <option value="">-- Pilih Instansi CPNS Tujuan Anda --</option>
+                {CPNS_AGENCY_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+                <option value="LAINNYA">Lainnya (Tulis Nama Instansi)</option>
+              </select>
+              {agencyPreset === 'LAINNYA' && (
+                <input
+                  type="text"
+                  value={customAgency}
+                  onChange={(e) => setCustomAgency(e.target.value)}
+                  data-testid="cpns-agency-custom"
+                  placeholder="Tulis nama Kementerian / Lembaga / Pemda..."
+                  maxLength={120}
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm text-[#0F172A]"
+                />
+              )}
+              {!agencyValid && (
+                <p className="text-[11px] text-[#EF4444] font-semibold">
+                  Pilih atau tuliskan nama instansi CPNS yang akan dilamar (minimal 3 karakter) untuk membuka tombol mulai.
+                </p>
+              )}
+            </div>
+          )}
 
           <div className="rounded-xl bg-blue-50/70 border border-blue-200 p-4 space-y-2 text-xs text-slate-700">
             <div className="font-bold text-[#0F172A] flex items-center gap-1.5">
@@ -790,8 +1003,8 @@ export function CatExamInterface({
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-3.5 h-3.5 text-[#14B8A6] shrink-0 mt-0.5" />
                 <span>
-                  Jawaban tersimpan otomatis ke database dan hasil percobaan pertama yang valid
-                  dicatat ke papan peringkat nasional.
+                  Jawaban tersimpan otomatis ke database dan hasil terbaik Anda akan dicatat ke papan
+                  peringkat nasional.
                 </span>
               </li>
             </ul>
@@ -808,11 +1021,12 @@ export function CatExamInterface({
             </button>
             <button
               type="button"
-              onClick={() => setExamStarted(true)}
-              className="w-full sm:w-auto px-6 py-3 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-sm"
+              disabled={scheduleLocked || !agencyValid}
+              onClick={handleManualStart}
+              className="w-full sm:w-auto px-6 py-3 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-sm"
             >
-              <Play className="w-4 h-4" />
-              Mulai Kerjakan Ujian
+              {scheduleLocked ? <Lock className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+              {scheduleLocked ? 'Terkunci Sesuai Jadwal' : 'Mulai Kerjakan Ujian'}
             </button>
           </div>
         </div>

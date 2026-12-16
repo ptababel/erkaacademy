@@ -10,6 +10,7 @@ import type {
   TestimonialItem,
   VoucherItem,
 } from '../types';
+import { TRYOUT_AKBAR_END_MS, TRYOUT_AKBAR_START_MS } from '../utils/skdScoring';
 
 export const BOOTSTRAP_SUPER_ADMIN_EMAIL = 'ptababel@gmail.com';
 
@@ -1157,6 +1158,34 @@ export const DEFAULT_EXAMS: ExamConfig[] = [
     passingGradeTkp: 166,
     isFree: true,
     maxAttempts: 3,
+    allowDiscussion: true,
+    shuffleQuestions: false,
+    shuffleOptions: false,
+    status: 'published',
+    version: 1,
+  },
+  {
+    id: 'exam_tryout_akbar_2026',
+    title: 'Try Out Akbar SKD Se-Indonesia — 17 Desember 2026',
+    description:
+      'Simulasi SKD CPNS serentak nasional se-Indonesia. Dibuka khusus pada 17 Desember 2026 pukul 08.00 - 20.00 WIB dengan wajib mengisi instansi tujuan CPNS sebelum mulai.',
+    examType: 'SKD_AKBAR',
+    year: 2026,
+    packageId: 'pkg_akbar_2026',
+    questionIds: ALL_110_QUESTION_IDS,
+    durationMinutes: 100,
+    totalQuestions: 110,
+    twkCount: 30,
+    tiuCount: 35,
+    tkpCount: 45,
+    passingGradeTwk: 65,
+    passingGradeTiu: 80,
+    passingGradeTkp: 166,
+    isFree: true,
+    maxAttempts: 1,
+    startAtMs: TRYOUT_AKBAR_START_MS,
+    endAtMs: TRYOUT_AKBAR_END_MS,
+    requireTargetAgency: true,
     allowDiscussion: true,
     shuffleQuestions: false,
     shuffleOptions: false,

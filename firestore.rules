@@ -43,12 +43,13 @@ service cloud.firestore {
     // --- Entity Validation Blueprints ---
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'fullName', 'email', 'status', 'createdAt', 'lastLoginAt'])
-        && data.keys().hasOnly(['uid', 'fullName', 'email', 'photoURL', 'whatsapp', 'status', 'createdAt', 'lastLoginAt'])
+        && data.keys().hasOnly(['uid', 'fullName', 'email', 'photoURL', 'whatsapp', 'targetAgency', 'status', 'createdAt', 'lastLoginAt'])
         && data.uid == userId
         && isStr(data.fullName, 1, 120)
         && isStr(data.email, 3, 160)
         && (!('photoURL' in data) || isStr(data.photoURL, 0, 500))
         && (!('whatsapp' in data) || isStr(data.whatsapp, 0, 30))
+        && (!('targetAgency' in data) || isStr(data.targetAgency, 0, 120))
         && data.status in ['active', 'suspended']
         && data.createdAt is timestamp
         && data.lastLoginAt is timestamp;
@@ -98,20 +99,35 @@ service cloud.firestore {
           'packageId', 'questionIds', 'durationMinutes', 'totalQuestions',
           'twkCount', 'tiuCount', 'tkpCount',
           'passingGradeTwk', 'passingGradeTiu', 'passingGradeTkp',
-          'isFree', 'maxAttempts', 'allowDiscussion', 'shuffleQuestions',
+          'isFree', 'maxAttempts', 'startAtMs', 'endAtMs', 'requireTargetAgency',
+          'allowDiscussion', 'shuffleQuestions',
           'shuffleOptions', 'status', 'version', 'createdAt', 'updatedAt'
         ])
         && data.id == examId
         && isStr(data.title, 2, 160)
         && (!('description' in data) || isStr(data.description, 0, 1000))
         && (!('thumbnailUrl' in data) || isStr(data.thumbnailUrl, 0, 500))
-        && data.examType in ['SKD_GRATIS', 'SKD_FR', 'SKD_REGULER']
+        && data.examType in ['SKD_GRATIS', 'SKD_FR', 'SKD_REGULER', 'SKD_AKBAR']
         && (!('packageId' in data) || isStr(data.packageId, 0, 128))
         && (!('questionIds' in data) || (data.questionIds is list && data.questionIds.size() <= 150))
+        && (!('startAtMs' in data) || data.startAtMs == null || data.startAtMs is number)
+        && (!('endAtMs' in data) || data.endAtMs == null || data.endAtMs is number)
+        && (!('requireTargetAgency' in data) || data.requireTargetAgency is bool)
         && data.durationMinutes is number && data.durationMinutes >= 5 && data.durationMinutes <= 300
         && data.totalQuestions is number && data.totalQuestions >= 1 && data.totalQuestions <= 150
         && data.status in ['draft', 'published']
         && data.version is number && data.version >= 1;
+    }
+
+    function isExamScheduleOpen(examData) {
+      return (!('startAtMs' in examData) || examData.startAtMs == null || request.time.toMillis() >= examData.startAtMs)
+        && (!('endAtMs' in examData) || examData.endAtMs == null || request.time.toMillis() <= examData.endAtMs);
+    }
+
+    function hasRequiredTargetAgency(examData, attemptData) {
+      return !('requireTargetAgency' in examData)
+        || examData.requireTargetAgency != true
+        || ('targetAgency' in attemptData && isStr(attemptData.targetAgency, 3, 120));
     }
 
     function isValidQuestionPublic(data, qId) {
@@ -197,7 +213,7 @@ service cloud.firestore {
     function isValidExamAttempt(data, attemptId) {
       return data.keys().hasAll(['id', 'userId', 'examId', 'status', 'startedAtMs', 'deadlineAtMs', 'updatedAt'])
         && data.keys().hasOnly([
-          'id', 'userId', 'userName', 'examId', 'examTitle', 'examVersion',
+          'id', 'userId', 'userName', 'targetAgency', 'examId', 'examTitle', 'examVersion',
           'packageId', 'attemptNumber', 'status', 'startedAtMs', 'deadlineAtMs',
           'submittedAtMs', 'currentIndex', 'answeredCount', 'answers', 'flaggedIds',
           'questionOrder', 'createdAt', 'updatedAt'
@@ -206,6 +222,7 @@ service cloud.firestore {
         && isStr(data.userId, 1, 128)
         && isStr(data.examId, 1, 128)
         && (!('userName' in data) || isStr(data.userName, 0, 120))
+        && (!('targetAgency' in data) || isStr(data.targetAgency, 0, 120))
         && (!('examTitle' in data) || isStr(data.examTitle, 0, 160))
         && data.status in ['in_progress', 'completed', 'expired']
         && data.startedAtMs is number
@@ -230,7 +247,7 @@ service cloud.firestore {
     function isValidExamResult(data, resultId) {
       return data.keys().hasAll(['id', 'attemptId', 'userId', 'examId', 'twkScore', 'tiuScore', 'tkpScore', 'totalScore', 'completedAt'])
         && data.keys().hasOnly([
-          'id', 'attemptId', 'userId', 'userName', 'examId', 'examTitle',
+          'id', 'attemptId', 'userId', 'userName', 'targetAgency', 'examId', 'examTitle',
           'packageId', 'attemptNumber', 'isFirstValidAttempt',
           'twkScore', 'tiuScore', 'tkpScore', 'totalScore',
           'passingGradeTwk', 'passingGradeTiu', 'passingGradeTkp', 'passedPassingGrade',
@@ -241,6 +258,7 @@ service cloud.firestore {
         && isStr(data.attemptId, 1, 128)
         && isStr(data.userId, 1, 128)
         && isStr(data.examId, 1, 128)
+        && (!('targetAgency' in data) || isStr(data.targetAgency, 0, 120))
         && data.twkScore is number && data.twkScore >= 0 && data.twkScore <= 250
         && data.tiuScore is number && data.tiuScore >= 0 && data.tiuScore <= 250
         && data.tkpScore is number && data.tkpScore >= 0 && data.tkpScore <= 300
@@ -262,7 +280,7 @@ service cloud.firestore {
     function isValidLeaderboardEntry(data, entryId) {
       return data.keys().hasAll(['id', 'examId', 'userId', 'displayName', 'twkScore', 'tiuScore', 'tkpScore', 'totalScore', 'durationSeconds', 'completedAt'])
         && data.keys().hasOnly([
-          'id', 'examId', 'examTitle', 'packageId', 'userId', 'displayName',
+          'id', 'examId', 'examTitle', 'packageId', 'userId', 'displayName', 'targetAgency',
           'twkScore', 'tiuScore', 'tkpScore', 'totalScore', 'durationSeconds',
           'completedAt', 'createdAt'
         ])
@@ -270,6 +288,7 @@ service cloud.firestore {
         && isStr(data.examId, 1, 128)
         && isStr(data.userId, 1, 128)
         && isStr(data.displayName, 1, 80)
+        && (!('targetAgency' in data) || isStr(data.targetAgency, 0, 120))
         && data.twkScore is number && data.twkScore >= 0 && data.twkScore <= 250
         && data.tiuScore is number && data.tiuScore >= 0 && data.tiuScore <= 250
         && data.tkpScore is number && data.tkpScore >= 0 && data.tkpScore <= 300
@@ -334,7 +353,7 @@ service cloud.firestore {
             && incoming().status == existing().status
             && incoming().email == existing().email
             && incoming().lastLoginAt == request.time
-            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'photoURL', 'whatsapp', 'lastLoginAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'photoURL', 'whatsapp', 'targetAgency', 'lastLoginAt'])
           )
         );
       allow delete: if isSuperAdmin();
@@ -477,6 +496,8 @@ service cloud.firestore {
         && incoming().status == 'in_progress'
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/exams/$(incoming().examId))
+        && isExamScheduleOpen(get(/databases/$(database)/documents/exams/$(incoming().examId)).data)
+        && hasRequiredTargetAgency(get(/databases/$(database)/documents/exams/$(incoming().examId)).data, incoming())
         && (
           isAdmin() ||
           get(/databases/$(database)/documents/exams/$(incoming().examId)).data.isFree == true ||
@@ -573,7 +594,7 @@ service cloud.firestore {
           && incoming().examId == existing().examId
           && incoming().completedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'examTitle', 'displayName', 'twkScore', 'tiuScore',
+            'examTitle', 'displayName', 'targetAgency', 'twkScore', 'tiuScore',
             'tkpScore', 'totalScore', 'durationSeconds', 'completedAt'
           ])
         )

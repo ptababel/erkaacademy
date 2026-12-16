@@ -3,6 +3,8 @@ import {
   Award,
   BarChart3,
   BookOpen,
+  Building2,
+  CalendarClock,
   CheckCircle2,
   CreditCard,
   FileText,
@@ -46,8 +48,13 @@ import {
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from './Toast';
-import { formatDurationID, formatRupiah, formatWIB } from '../utils/formatters';
-import { sortLeaderboardEntries } from '../utils/skdScoring';
+import { formatCountdownLongID, formatDurationID, formatRupiah, formatWIB } from '../utils/formatters';
+import {
+  CPNS_AGENCY_OPTIONS,
+  getExamAccessWindowState,
+  normalizeTargetAgency,
+  sortLeaderboardEntries,
+} from '../utils/skdScoring';
 import { PricingCatalog } from './PricingCatalog';
 import { DrillingView } from './DrillingView';
 import { SEED_QUESTIONS_110 } from '../data/seedData';
@@ -78,6 +85,7 @@ interface ParticipantDashboardProps {
   onGoHome: () => void;
   onGoAdmin: () => void;
   onStartExam: (exam: ExamConfig) => void;
+  serverOffsetMs?: number;
   onViewResult: (payload: {
     result: ExamResult;
     questions: QuestionPublic[];
@@ -91,6 +99,7 @@ export function ParticipantDashboard({
   onGoHome,
   onGoAdmin,
   onStartExam,
+  serverOffsetMs = 0,
   onViewResult,
   onBuyPackage,
   onPayTransaction,
@@ -123,11 +132,33 @@ export function ParticipantDashboard({
 
   const [editName, setEditName] = useState(profile?.fullName || '');
   const [editWa, setEditWa] = useState(profile?.whatsapp || '');
+  const [editAgencyPreset, setEditAgencyPreset] = useState<string>('');
+  const [editAgencyCustom, setEditAgencyCustom] = useState<string>('');
   const [savingProfile, setSavingProfile] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now() + serverOffsetMs);
+
+  useEffect(() => {
+    setNowMs(Date.now() + serverOffsetMs);
+    const t = setInterval(() => {
+      setNowMs(Date.now() + serverOffsetMs);
+    }, 1000);
+    return () => clearInterval(t);
+  }, [serverOffsetMs]);
 
   useEffect(() => {
     setEditName(profile?.fullName || '');
     setEditWa(profile?.whatsapp || '');
+    const savedAgency = profile?.targetAgency || '';
+    if (!savedAgency) {
+      setEditAgencyPreset('');
+      setEditAgencyCustom('');
+    } else if (CPNS_AGENCY_OPTIONS.includes(savedAgency)) {
+      setEditAgencyPreset(savedAgency);
+      setEditAgencyCustom('');
+    } else {
+      setEditAgencyPreset('LAINNYA');
+      setEditAgencyCustom(savedAgency);
+    }
   }, [profile]);
 
   useEffect(() => {
@@ -320,10 +351,18 @@ export function ParticipantDashboard({
       showToast('Nama lengkap tidak boleh kosong.', 'warning');
       return;
     }
+    const nextAgency =
+      editAgencyPreset === 'LAINNYA'
+        ? normalizeTargetAgency(editAgencyCustom)
+        : normalizeTargetAgency(editAgencyPreset);
     setSavingProfile(true);
     try {
-      await updateProfileData({ fullName: editName, whatsapp: editWa });
-      showToast('Profil berhasil diperbarui.', 'success');
+      await updateProfileData({
+        fullName: editName,
+        whatsapp: editWa,
+        targetAgency: nextAgency,
+      });
+      showToast('Profil & instansi tujuan CPNS berhasil diperbarui.', 'success');
     } finally {
       setSavingProfile(false);
     }
@@ -363,21 +402,69 @@ export function ParticipantDashboard({
     const isAdminUser = role === 'ADMIN' || role === 'SUPER_ADMIN';
     const remaining = ex.maxAttempts > 0 ? Math.max(0, ex.maxAttempts - usedCount) : null;
     const exhausted = !isAdminUser && ex.maxAttempts > 0 && remaining === 0;
+    const windowState = getExamAccessWindowState(ex, nowMs);
+    const scheduleLocked = windowState.status !== 'open';
+    const isAkbar = ex.examType === 'SKD_AKBAR' || ex.id === 'exam_tryout_akbar_2026';
 
     return (
       <div
         key={ex.id}
-        className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between gap-4"
+        className={`bg-white rounded-2xl border p-5 flex flex-col justify-between gap-4 ${
+          isAkbar ? 'border-blue-300 ring-1 ring-blue-100' : 'border-slate-200'
+        }`}
       >
         <div>
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className="font-bold text-[#2563EB]">
-              {ex.isFree ? 'Try Out Gratis' : 'Eksklusif FR'} · {ex.totalQuestions} Soal
+              {isAkbar
+                ? 'Try Out Akbar Se-Indonesia'
+                : ex.isFree
+                  ? 'Try Out Gratis'
+                  : 'Eksklusif FR'}{' '}
+              · {ex.totalQuestions} Soal
             </span>
             <span className="text-slate-500">{ex.durationMinutes} Menit</span>
           </div>
           <h3 className="mt-2 text-base font-bold text-[#0F172A]">{ex.title}</h3>
           <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">{ex.description}</p>
+
+          {(ex.startAtMs || ex.endAtMs) && (
+            <div
+              className={`mt-3 p-2.5 rounded-xl border text-[11px] space-y-1 ${
+                windowState.status === 'upcoming'
+                  ? 'bg-amber-50 border-amber-200 text-amber-900'
+                  : windowState.status === 'ended'
+                    ? 'bg-slate-100 border-slate-200 text-slate-600'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              }`}
+            >
+              <div className="font-bold flex items-center gap-1.5">
+                <CalendarClock className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {ex.startAtMs ? formatWIB(ex.startAtMs) : 'Sekarang'} –{' '}
+                  {ex.endAtMs ? formatWIB(ex.endAtMs) : 'Selesai'}
+                </span>
+              </div>
+              {windowState.status === 'upcoming' && (
+                <div className="font-mono-num">
+                  Dibuka dalam: <strong>{formatCountdownLongID(windowState.remainingToStartMs)}</strong>
+                </div>
+              )}
+              {windowState.status === 'open' && windowState.endAtMs && (
+                <div className="font-mono-num">
+                  Sisa waktu event: <strong>{formatCountdownLongID(windowState.remainingToEndMs)}</strong>
+                </div>
+              )}
+            </div>
+          )}
+
+          {ex.requireTargetAgency && (
+            <div className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB]">
+              <Building2 className="w-3.5 h-3.5 shrink-0" />
+              Wajib pilih instansi tujuan CPNS sebelum mulai
+            </div>
+          )}
+
           <div className="mt-3 text-[11px] text-slate-500 space-y-0.5">
             <div>
               Passing Grade: TWK {ex.passingGradeTwk} · TIU {ex.passingGradeTiu} · TKP{' '}
@@ -397,16 +484,20 @@ export function ParticipantDashboard({
         {unlocked ? (
           <button
             type="button"
-            disabled={exhausted}
+            disabled={exhausted || scheduleLocked}
             onClick={() => onStartExam(ex)}
             className="w-full py-2.5 px-4 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
           >
-            <Play className="w-3.5 h-3.5" />
-            {exhausted
-              ? `Batas ${ex.maxAttempts}x Pengerjaan Tercapai`
-              : ex.maxAttempts > 0 && !isAdminUser
-                ? `Mulai Try Out (Sisa ${remaining}x)`
-                : 'Mulai Try Out'}
+            {scheduleLocked ? <Lock className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+            {windowState.status === 'upcoming'
+              ? `Terkunci (${formatCountdownLongID(windowState.remainingToStartMs)})`
+              : windowState.status === 'ended'
+                ? 'Periode Try Out Berakhir'
+                : exhausted
+                  ? `Batas ${ex.maxAttempts}x Pengerjaan Tercapai`
+                  : ex.maxAttempts > 0 && !isAdminUser
+                    ? `Mulai Try Out (Sisa ${remaining}x)`
+                    : 'Mulai Try Out'}
           </button>
         ) : (
           <button
@@ -1060,7 +1151,14 @@ export function ParticipantDashboard({
                         >
                           <td className="py-3 px-4 font-bold tabular-nums">#{i + 1}</td>
                           <td className="py-3 px-4 font-semibold text-[#0F172A]">
-                            {e.displayName} {e.userId === user?.uid ? '(Anda)' : ''}
+                            <div>
+                              {e.displayName} {e.userId === user?.uid ? '(Anda)' : ''}
+                            </div>
+                            {e.targetAgency && (
+                              <div className="text-[11px] font-normal text-slate-500">
+                                {e.targetAgency}
+                              </div>
+                            )}
                           </td>
                           <td className="py-3 px-4 text-xs text-slate-600">{e.examTitle}</td>
                           <td className="py-3 px-4 text-right tabular-nums">{e.twkScore}</td>
@@ -1203,6 +1301,34 @@ export function ParticipantDashboard({
                     placeholder="08xxxxxxxxxx"
                     className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm"
                   />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Instansi Tujuan CPNS
+                  </label>
+                  <select
+                    value={editAgencyPreset}
+                    onChange={(e) => setEditAgencyPreset(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
+                  >
+                    <option value="">-- Pilih Instansi CPNS --</option>
+                    {CPNS_AGENCY_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                    <option value="LAINNYA">Lainnya (Tulis Nama Instansi)</option>
+                  </select>
+                  {editAgencyPreset === 'LAINNYA' && (
+                    <input
+                      type="text"
+                      value={editAgencyCustom}
+                      onChange={(e) => setEditAgencyCustom(e.target.value)}
+                      placeholder="Contoh: Kementerian Agraria dan Tata Ruang / Pemkab..."
+                      maxLength={120}
+                      className="mt-2 w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm"
+                    />
+                  )}
                 </div>
                 <button
                   type="submit"

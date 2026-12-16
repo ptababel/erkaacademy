@@ -54,7 +54,7 @@ import * as XLSX from 'xlsx';
 import { db, handleFirestoreError, OperationType, uploadImageAsset } from '../lib/firebase';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from './Toast';
-import { formatRupiah, formatWIB } from '../utils/formatters';
+import { formatRupiah, formatWIB, formatWibDateTimeInput, parseWibDateTimeInput } from '../utils/formatters';
 import { sortLeaderboardEntries } from '../utils/skdScoring';
 import {
   downloadQuestionTemplateXlsx,
@@ -817,6 +817,9 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
       passingGradeTkp: Number(editingExam.passingGradeTkp ?? 166),
       isFree: Boolean(editingExam.isFree),
       maxAttempts: Number(editingExam.maxAttempts ?? 0),
+      startAtMs: editingExam.startAtMs ?? null,
+      endAtMs: editingExam.endAtMs ?? null,
+      requireTargetAgency: Boolean(editingExam.requireTargetAgency),
       allowDiscussion: editingExam.allowDiscussion ?? true,
       shuffleQuestions: Boolean(editingExam.shuffleQuestions),
       shuffleOptions: Boolean(editingExam.shuffleOptions),
@@ -1005,6 +1008,7 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
             packageId: r.packageId,
             userId: r.userId,
             displayName: safeName,
+            ...(r.targetAgency ? { targetAgency: r.targetAgency } : {}),
             twkScore: r.twkScore,
             tiuScore: r.tiuScore,
             tkpScore: r.tkpScore,
@@ -1810,10 +1814,23 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                       </div>
                       <h3 className="mt-1 text-base font-bold text-[#0F172A]">{ex.title}</h3>
                       <p className="mt-1 text-xs text-slate-600">{ex.description}</p>
-                      <div className="mt-3 text-xs text-slate-500">
-                        {ex.questionIds?.length || ex.totalQuestions} Soal Terpasang ·{' '}
-                        {ex.durationMinutes} Menit · PG ({ex.passingGradeTwk}/{ex.passingGradeTiu}/
-                        {ex.passingGradeTkp})
+                      <div className="mt-3 text-xs text-slate-500 space-y-1">
+                        <div>
+                          {ex.questionIds?.length || ex.totalQuestions} Soal Terpasang ·{' '}
+                          {ex.durationMinutes} Menit · PG ({ex.passingGradeTwk}/{ex.passingGradeTiu}/
+                          {ex.passingGradeTkp})
+                        </div>
+                        {(ex.startAtMs || ex.endAtMs) && (
+                          <div className="text-[11px] font-semibold text-[#2563EB]">
+                            Jadwal: {ex.startAtMs ? formatWIB(ex.startAtMs) : 'Sekarang'} –{' '}
+                            {ex.endAtMs ? formatWIB(ex.endAtMs) : 'Selesai'}
+                          </div>
+                        )}
+                        {ex.requireTargetAgency && (
+                          <div className="text-[11px] font-semibold text-[#14B8A6]">
+                            Wajib isi instansi CPNS tujuan sebelum mulai
+                          </div>
+                        )}
                       </div>
                     </div>
                     <button
@@ -2097,7 +2114,14 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                       .map((l, idx) => (
                         <tr key={l.id} className="hover:bg-slate-50/70">
                           <td className="py-3 px-4 font-bold">#{idx + 1}</td>
-                          <td className="py-3 px-4 font-semibold text-[#0F172A]">{l.displayName}</td>
+                          <td className="py-3 px-4 font-semibold text-[#0F172A]">
+                            <div>{l.displayName}</div>
+                            {l.targetAgency && (
+                              <div className="text-[11px] font-normal text-slate-500">
+                                {l.targetAgency}
+                              </div>
+                            )}
+                          </td>
                           <td className="py-3 px-4 text-slate-600">{l.examTitle}</td>
                           <td className="py-3 px-4 text-right tabular-nums">{l.twkScore}</td>
                           <td className="py-3 px-4 text-right tabular-nums">{l.tiuScore}</td>
@@ -3049,6 +3073,95 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                     }
                     className="w-full px-2.5 py-2 rounded-lg border border-slate-300"
                   />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div>
+                  <label className="block font-bold mb-1">Tipe Try Out</label>
+                  <select
+                    value={editingExam.examType || 'SKD_FR'}
+                    onChange={(e) =>
+                      setEditingExam({
+                        ...editingExam,
+                        examType: e.target.value as ExamConfig['examType'],
+                      })
+                    }
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                  >
+                    <option value="SKD_GRATIS">SKD Gratis</option>
+                    <option value="SKD_AKBAR">SKD Akbar Se-Indonesia</option>
+                    <option value="SKD_FR">SKD Eksklusif FR</option>
+                    <option value="SKD_REGULER">SKD Reguler</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Jadwal Mulai (WIB)</label>
+                  <input
+                    type="datetime-local"
+                    value={formatWibDateTimeInput(editingExam.startAtMs)}
+                    onChange={(e) =>
+                      setEditingExam({
+                        ...editingExam,
+                        startAtMs: parseWibDateTimeInput(e.target.value),
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Jadwal Selesai (WIB)</label>
+                  <input
+                    type="datetime-local"
+                    value={formatWibDateTimeInput(editingExam.endAtMs)}
+                    onChange={(e) =>
+                      setEditingExam({
+                        ...editingExam,
+                        endAtMs: parseWibDateTimeInput(e.target.value),
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                  />
+                </div>
+                <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex flex-wrap items-center gap-4">
+                    <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(editingExam.isFree)}
+                        onChange={(e) =>
+                          setEditingExam({ ...editingExam, isFree: e.target.checked })
+                        }
+                        className="rounded border-slate-300 text-[#2563EB]"
+                      />
+                      <span>Gratis (Bisa Diakses Semua Akun)</span>
+                    </label>
+                    <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(editingExam.requireTargetAgency)}
+                        onChange={(e) =>
+                          setEditingExam({
+                            ...editingExam,
+                            requireTargetAgency: e.target.checked,
+                          })
+                        }
+                        className="rounded border-slate-300 text-[#2563EB]"
+                      />
+                      <span>Wajib Isi Instansi CPNS Sebelum Mulai</span>
+                    </label>
+                  </div>
+                  {(editingExam.startAtMs || editingExam.endAtMs) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingExam({ ...editingExam, startAtMs: null, endAtMs: null })
+                      }
+                      className="text-[11px] font-bold text-[#EF4444] hover:underline"
+                    >
+                      Hapus Batas Jadwal
+                    </button>
+                  )}
                 </div>
               </div>
 

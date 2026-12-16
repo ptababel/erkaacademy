@@ -16,6 +16,8 @@ import { ExamResultView } from './components/ExamResultView';
 import { AuthModal } from './components/AuthModal';
 import { CheckoutModal } from './components/CheckoutModal';
 import { DEFAULT_EXAMS } from './data/seedData';
+import { formatWIB } from './utils/formatters';
+import { getExamAccessWindowState } from './utils/skdScoring';
 import type {
   ExamConfig,
   ExamResult,
@@ -72,7 +74,25 @@ function AppRouter() {
   const [checkoutPkg, setCheckoutPkg] = useState<PackageItem | null>(null);
   const [checkoutTx, setCheckoutTx] = useState<TransactionItem | null>(null);
   const [pendingBuyPkg, setPendingBuyPkg] = useState<PackageItem | null>(null);
-  const [pendingStartFreeExam, setPendingStartFreeExam] = useState<boolean>(initialLoc.autostart);
+  const [pendingStartExamId, setPendingStartExamId] = useState<string | null>(
+    initialLoc.autostart ? 'exam_gratis_1' : null
+  );
+  const [serverOffsetMs, setServerOffsetMs] = useState<number>(0);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/server-time')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (active && json && typeof json.serverTimeMs === 'number') {
+          setServerOffsetMs(json.serverTimeMs - Date.now());
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const navigate = useCallback((nextView: AppView, path: string) => {
     setView(nextView);
@@ -126,11 +146,11 @@ function AppRouter() {
   // Prompt login immediately if URL had ?autostart=1 and user is not logged in
   useEffect(() => {
     if (!authReady) return;
-    if (pendingStartFreeExam && !user) {
+    if (pendingStartExamId && !user) {
       setAuthModalMode('login');
       setAuthModalOpen(true);
     }
-  }, [authReady, pendingStartFreeExam, user]);
+  }, [authReady, pendingStartExamId, user]);
 
   const openAuthModal = (mode: 'login' | 'register' | 'reset') => {
     setAuthModalMode(mode);
@@ -139,7 +159,25 @@ function AppRouter() {
 
   const handleStartExam = useCallback(
     (exam: ExamConfig, demo = false) => {
+      const nowMs = Date.now() + serverOffsetMs;
+      const windowState = getExamAccessWindowState(exam, nowMs);
+      if (!demo && windowState.status === 'upcoming') {
+        showToast(
+          `Try Out belum dibuka. Akses dibuka mulai ${formatWIB(exam.startAtMs)}.`,
+          'warning'
+        );
+        return;
+      }
+      if (!demo && windowState.status === 'ended') {
+        showToast(
+          `Periode pengerjaan Try Out ini telah berakhir pada ${formatWIB(exam.endAtMs)}.`,
+          'warning'
+        );
+        return;
+      }
+
       if (!user) {
+        setPendingStartExamId(exam.id);
         showToast('Silakan masuk atau daftar akun terlebih dahulu.', 'info');
         openAuthModal('login');
         return;
@@ -162,22 +200,30 @@ function AppRouter() {
       setView('exam');
       window.scrollTo({ top: 0 });
     },
-    [hasExamAccess, navigate, showToast, user]
+    [hasExamAccess, navigate, serverOffsetMs, showToast, user]
   );
 
-  // Auto-start free exam right after user logs in or registers from "Coba Try Out Gratis"
+  // Auto-start selected exam right after user logs in or registers
   useEffect(() => {
-    if (user && pendingStartFreeExam) {
-      setPendingStartFreeExam(false);
-      const freeExam = exams.find((e) => e.isFree) || DEFAULT_EXAMS[0];
-      handleStartExam(freeExam, false);
+    if (user && pendingStartExamId) {
+      const targetId = pendingStartExamId;
+      setPendingStartExamId(null);
+      const targetExam =
+        exams.find((e) => e.id === targetId) ||
+        DEFAULT_EXAMS.find((e) => e.id === targetId) ||
+        exams.find((e) => e.isFree) ||
+        DEFAULT_EXAMS[0];
+      handleStartExam(targetExam, false);
     }
-  }, [exams, handleStartExam, pendingStartFreeExam, user]);
+  }, [exams, handleStartExam, pendingStartExamId, user]);
 
   const handleTryFreeCat = useCallback(() => {
-    const freeExam = exams.find((e) => e.isFree) || DEFAULT_EXAMS[0];
+    const freeExam =
+      exams.find((e) => e.id === 'exam_gratis_1') ||
+      exams.find((e) => e.isFree && e.examType !== 'SKD_AKBAR') ||
+      DEFAULT_EXAMS[0];
     if (!user) {
-      setPendingStartFreeExam(true);
+      setPendingStartExamId(freeExam.id);
       showToast('Silakan masuk atau buat akun terlebih dahulu untuk mencoba Try Out Gratis.', 'info');
       openAuthModal('login');
       return;
@@ -185,15 +231,26 @@ function AppRouter() {
     handleStartExam(freeExam, false);
   }, [exams, handleStartExam, showToast, user]);
 
+  const handleTryAkbarCat = useCallback(() => {
+    const akbarExam =
+      exams.find((e) => e.examType === 'SKD_AKBAR' || e.id === 'exam_tryout_akbar_2026') ||
+      DEFAULT_EXAMS.find((e) => e.id === 'exam_tryout_akbar_2026') ||
+      DEFAULT_EXAMS[0];
+    handleStartExam(akbarExam, false);
+  }, [exams, handleStartExam]);
+
   const handleSelectBuyPackage = (pkg: PackageItem) => {
     if (pkg.promoPrice === 0) {
+      const freeExam =
+        exams.find((e) => e.id === 'exam_gratis_1') ||
+        exams.find((e) => e.isFree && e.examType !== 'SKD_AKBAR') ||
+        DEFAULT_EXAMS[0];
       if (!user) {
-        setPendingStartFreeExam(true);
+        setPendingStartExamId(freeExam.id);
         showToast('Silakan daftar atau masuk akun terlebih dahulu untuk memulai Try Out Gratis.', 'info');
         openAuthModal('register');
         return;
       }
-      const freeExam = exams.find((e) => e.isFree) || DEFAULT_EXAMS[0];
       handleStartExam(freeExam, false);
       return;
     }
@@ -358,6 +415,7 @@ function AppRouter() {
           onGoHome={() => navigate('landing', '/')}
           onGoAdmin={() => navigate('admin', '/admin')}
           onStartExam={(ex) => handleStartExam(ex, false)}
+          serverOffsetMs={serverOffsetMs}
           onViewResult={(payload) => {
             setCompletedPayload(payload);
             setView('results');
@@ -384,6 +442,8 @@ function AppRouter() {
           else navigate('admin', '/admin');
         }}
         onTryFreeCat={handleTryFreeCat}
+        onTryAkbar={handleTryAkbarCat}
+        serverOffsetMs={serverOffsetMs}
         onSelectBuyPackage={handleSelectBuyPackage}
       />
     );
@@ -401,7 +461,7 @@ function AppRouter() {
           onClose={() => {
             setAuthModalOpen(false);
             if (!user) {
-              setPendingStartFreeExam(false);
+              setPendingStartExamId(null);
             }
           }}
         />

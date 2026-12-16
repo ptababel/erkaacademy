@@ -56,6 +56,34 @@ export function calculateDiscountPercent(normalPrice: number, promoPrice: number
   return Math.round(((normalPrice - promoPrice) / normalPrice) * 100);
 }
 
+export function formatCountdownLongID(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+  const hms = [hours, minutes, seconds].map((n) => String(n).padStart(2, '0')).join(':');
+  return days > 0 ? `${days} hari ${hms}` : hms;
+}
+
+export function formatWibDateTimeInput(ms?: number | null): string {
+  if (!ms || !Number.isFinite(ms)) return '';
+  const wibDate = new Date(ms + 7 * 60 * 60 * 1000);
+  const y = wibDate.getUTCFullYear();
+  const m = String(wibDate.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(wibDate.getUTCDate()).padStart(2, '0');
+  const hh = String(wibDate.getUTCHours()).padStart(2, '0');
+  const mm = String(wibDate.getUTCMinutes()).padStart(2, '0');
+  return `${y}-${m}-${d}T${hh}:${mm}`;
+}
+
+export function parseWibDateTimeInput(val: string): number | null {
+  const trimmed = val.trim();
+  if (!trimmed) return null;
+  const parsed = Date.parse(`${trimmed}:00+07:00`);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 export function generateInvoiceCode(): string {
   const now = new Date();
   const y = now.getFullYear().toString().slice(-2);

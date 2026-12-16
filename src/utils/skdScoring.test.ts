@@ -1,10 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  TRYOUT_AKBAR_END_MS,
+  TRYOUT_AKBAR_START_MS,
   calculateVoucherDiscount,
   computeRemainingSeconds,
   evaluateSkdAttempt,
+  getExamAccessWindowState,
   isAttemptExpired,
+  isValidTargetAgency,
+  normalizeTargetAgency,
   shouldUpdateLeaderboard,
   sortLeaderboardEntries,
 } from './skdScoring';
@@ -144,4 +149,43 @@ test('xlsx row validator catches missing fields and invalid TKP weights', () => 
     PEMBAHASAN: '',
   }, 2);
   assert.equal(invalid.errors.length >= 3, true);
+});
+
+test('Try Out Akbar schedule window enforces 17 Dec 2026 08:00-20:00 WIB accurately', () => {
+  assert.equal(TRYOUT_AKBAR_START_MS, Date.parse('2026-12-17T08:00:00+07:00'));
+  assert.equal(TRYOUT_AKBAR_END_MS, Date.parse('2026-12-17T20:00:00+07:00'));
+
+  const akbarSchedule = {
+    startAtMs: TRYOUT_AKBAR_START_MS,
+    endAtMs: TRYOUT_AKBAR_END_MS,
+  };
+
+  // Before 08:00 WIB (e.g., 17 Dec 2026 07:59:59 WIB) -> upcoming / locked
+  const beforeStart = getExamAccessWindowState(akbarSchedule, TRYOUT_AKBAR_START_MS - 1000);
+  assert.equal(beforeStart.status, 'upcoming');
+  assert.equal(beforeStart.remainingToStartMs, 1000);
+
+  // Inside 08:00 - 20:00 WIB -> open
+  const atStart = getExamAccessWindowState(akbarSchedule, TRYOUT_AKBAR_START_MS);
+  assert.equal(atStart.status, 'open');
+
+  const midday = getExamAccessWindowState(akbarSchedule, Date.parse('2026-12-17T14:00:00+07:00'));
+  assert.equal(midday.status, 'open');
+
+  const atEnd = getExamAccessWindowState(akbarSchedule, TRYOUT_AKBAR_END_MS);
+  assert.equal(atEnd.status, 'open');
+
+  // After 20:00 WIB -> ended
+  const afterEnd = getExamAccessWindowState(akbarSchedule, TRYOUT_AKBAR_END_MS + 1000);
+  assert.equal(afterEnd.status, 'ended');
+
+  // Unscheduled exams remain open
+  assert.equal(getExamAccessWindowState({}, Date.now()).status, 'open');
+});
+
+test('CPNS target agency validation requires non-empty institution >= 3 characters', () => {
+  assert.equal(isValidTargetAgency(''), false);
+  assert.equal(isValidTargetAgency('  ab  '), false);
+  assert.equal(isValidTargetAgency('Kementerian Keuangan'), true);
+  assert.equal(normalizeTargetAgency('   Kejaksaan   Agung   RI  '), 'Kejaksaan Agung RI');
 });

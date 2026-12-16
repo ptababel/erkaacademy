@@ -74,7 +74,11 @@ interface AuthContextValue {
   resendVerificationEmail: () => Promise<void>;
   refreshAuthUser: () => Promise<void>;
   logout: () => Promise<void>;
-  updateProfileData: (data: { fullName: string; whatsapp?: string }) => Promise<void>;
+  updateProfileData: (data: {
+    fullName: string;
+    whatsapp?: string;
+    targetAgency?: string;
+  }) => Promise<void>;
   getIdToken: () => Promise<string | null>;
   hasExamAccess: (exam: ExamConfig) => boolean;
   hasPackageAccess: (packageId: string) => boolean;
@@ -161,7 +165,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const unsubExams = onSnapshot(
       query(collection(db, 'exams'), where('status', '==', 'published')),
-      (snap) => {
+      async (snap) => {
         if (!snap.empty) {
           const list = snap.docs.map((d) => {
             const ex = d.data() as ExamConfig;
@@ -170,6 +174,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             }
             return ex;
           });
+          const hasAkbar = list.some((e) => e.id === 'exam_tryout_akbar_2026');
+          if (!hasAkbar) {
+            const defaultAkbar = DEFAULT_EXAMS.find((e) => e.id === 'exam_tryout_akbar_2026');
+            if (defaultAkbar) {
+              const akbarSnap = await getDoc(doc(db, 'exams', 'exam_tryout_akbar_2026')).catch(
+                () => null
+              );
+              if (!akbarSnap || !akbarSnap.exists()) {
+                list.unshift(defaultAkbar);
+              }
+            }
+          }
           setExams(list);
         }
       },
@@ -227,6 +243,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           updatedAt: serverTimestamp(),
         });
         await batch.commit();
+      } else {
+        const akbarDefault = DEFAULT_EXAMS.find((e) => e.id === 'exam_tryout_akbar_2026');
+        if (akbarDefault) {
+          const akbarDoc = await getDoc(doc(db, 'exams', akbarDefault.id));
+          if (!akbarDoc.exists()) {
+            await setDoc(doc(db, 'exams', akbarDefault.id), {
+              ...akbarDefault,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
       }
 
       const existingQ = await getDocs(collection(db, 'questions'));
@@ -444,14 +472,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await signOut(auth);
   };
 
-  const updateProfileData = async (data: { fullName: string; whatsapp?: string }) => {
+  const updateProfileData = async (data: {
+    fullName: string;
+    whatsapp?: string;
+    targetAgency?: string;
+  }) => {
     if (!user) return;
     try {
-      await updateDoc(doc(db, 'users', user.uid), {
+      const payload: Record<string, unknown> = {
         fullName: data.fullName.trim(),
         whatsapp: (data.whatsapp || '').trim(),
         lastLoginAt: serverTimestamp(),
-      });
+      };
+      if (data.targetAgency !== undefined) {
+        payload.targetAgency = data.targetAgency.trim().slice(0, 120);
+      }
+      await updateDoc(doc(db, 'users', user.uid), payload);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}`);
     }

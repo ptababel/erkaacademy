@@ -205,13 +205,46 @@ async function createServer() {
         : null;
       const fallbackExam = DEFAULT_EXAMS.find((e) => e.id === examId);
 
+      const startAtMs =
+        typeof fsExam?.startAtMs === 'number'
+          ? fsExam.startAtMs
+          : typeof fallbackExam?.startAtMs === 'number'
+            ? fallbackExam.startAtMs
+            : null;
+      const endAtMs =
+        typeof fsExam?.endAtMs === 'number'
+          ? fsExam.endAtMs
+          : typeof fallbackExam?.endAtMs === 'number'
+            ? fallbackExam.endAtMs
+            : null;
+
+      const now = Date.now();
+      if (startAtMs && now < startAtMs) {
+        res.status(403).json({
+          error: 'Try Out Akbar belum dibuka. Silakan akses sesuai jadwal resmi WIB.',
+          locked: true,
+          startAtMs,
+          endAtMs,
+        });
+        return;
+      }
+      if (endAtMs && now > endAtMs) {
+        res.status(403).json({
+          error: 'Periode pelaksanaan Try Out telah berakhir.',
+          locked: true,
+          startAtMs,
+          endAtMs,
+        });
+        return;
+      }
+
       if (fsExam && typeof fsExam.durationMinutes === 'number') {
         durationMinutes = Math.min(300, Math.max(5, fsExam.durationMinutes));
       } else if (fallbackExam) {
         durationMinutes = fallbackExam.durationMinutes;
       }
 
-      const startedAtMs = Date.now();
+      const startedAtMs = now;
       const deadlineAtMs = startedAtMs + durationMinutes * 60 * 1000;
       const payload = `${uid}:${attemptId}:${examId}:${startedAtMs}:${deadlineAtMs}`;
       const sessionSignature = signHmac(payload);

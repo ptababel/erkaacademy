@@ -17,6 +17,7 @@ export interface UserProfile {
   email: string;
   photoURL?: string;
   whatsapp?: string;
+  targetAgency?: string;
   status: 'active' | 'suspended';
   createdAt?: any;
   lastLoginAt?: any;
@@ -57,7 +58,7 @@ export interface ExamConfig {
   title: string;
   description: string;
   thumbnailUrl?: string;
-  examType: 'SKD_GRATIS' | 'SKD_FR' | 'SKD_REGULER';
+  examType: 'SKD_GRATIS' | 'SKD_FR' | 'SKD_REGULER' | 'SKD_AKBAR';
   year: number;
   packageId: string;
   questionIds: string[];
@@ -71,6 +72,9 @@ export interface ExamConfig {
   passingGradeTkp: number;
   isFree: boolean;
   maxAttempts: number; // 0 = unlimited
+  startAtMs?: number | null;
+  endAtMs?: number | null;
+  requireTargetAgency?: boolean;
   allowDiscussion: boolean;
   shuffleQuestions: boolean;
   shuffleOptions: boolean;
@@ -185,6 +189,7 @@ export interface ExamAttempt {
   id: string;
   userId: string;
   userName: string;
+  targetAgency?: string;
   examId: string;
   examTitle: string;
   examVersion: number;
@@ -208,6 +213,7 @@ export interface ExamResult {
   attemptId: string;
   userId: string;
   userName: string;
+  targetAgency?: string;
   examId: string;
   examTitle: string;
   packageId: string;
@@ -240,6 +246,7 @@ export interface LeaderboardEntry {
   packageId: string;
   userId: string;
   displayName: string;
+  targetAgency?: string;
   twkScore: number;
   tiuScore: number;
   tkpScore: number;

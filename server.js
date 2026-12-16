@@ -24,6 +24,8 @@ var firebase_applet_config_default = {
 };
 
 // src/utils/skdScoring.ts
+var TRYOUT_AKBAR_START_MS = 17974692e5;
+var TRYOUT_AKBAR_END_MS = 17975124e5;
 function isAttemptExpired(deadlineAtMs, serverNowMs, graceMs = 15e3) {
   return serverNowMs > deadlineAtMs + graceMs;
 }
@@ -1167,6 +1169,33 @@ var DEFAULT_EXAMS = [
     version: 1
   },
   {
+    id: "exam_tryout_akbar_2026",
+    title: "Try Out Akbar SKD Se-Indonesia \u2014 17 Desember 2026",
+    description: "Simulasi SKD CPNS serentak nasional se-Indonesia. Dibuka khusus pada 17 Desember 2026 pukul 08.00 - 20.00 WIB dengan wajib mengisi instansi tujuan CPNS sebelum mulai.",
+    examType: "SKD_AKBAR",
+    year: 2026,
+    packageId: "pkg_akbar_2026",
+    questionIds: ALL_110_QUESTION_IDS,
+    durationMinutes: 100,
+    totalQuestions: 110,
+    twkCount: 30,
+    tiuCount: 35,
+    tkpCount: 45,
+    passingGradeTwk: 65,
+    passingGradeTiu: 80,
+    passingGradeTkp: 166,
+    isFree: true,
+    maxAttempts: 1,
+    startAtMs: TRYOUT_AKBAR_START_MS,
+    endAtMs: TRYOUT_AKBAR_END_MS,
+    requireTargetAgency: true,
+    allowDiscussion: true,
+    shuffleQuestions: false,
+    shuffleOptions: false,
+    status: "published",
+    version: 1
+  },
+  {
     id: "exam_fr_1",
     title: "Try Out Eksklusif FR Part 1 \u2014 HOTS SKD 2026",
     description: "Simulasi intensif berbasis rekonstruksi Field Report dengan soal penalaran HOTS dan pembahasan lengkap.",
@@ -1458,12 +1487,33 @@ async function createServer() {
       let durationMinutes = 100;
       const fsExam = req.rawIdToken ? await fetchFirestoreDocWithUserToken("exams", examId, req.rawIdToken) : null;
       const fallbackExam = DEFAULT_EXAMS.find((e) => e.id === examId);
+      const startAtMs = typeof fsExam?.startAtMs === "number" ? fsExam.startAtMs : typeof fallbackExam?.startAtMs === "number" ? fallbackExam.startAtMs : null;
+      const endAtMs = typeof fsExam?.endAtMs === "number" ? fsExam.endAtMs : typeof fallbackExam?.endAtMs === "number" ? fallbackExam.endAtMs : null;
+      const now = Date.now();
+      if (startAtMs && now < startAtMs) {
+        res.status(403).json({
+          error: "Try Out Akbar belum dibuka. Silakan akses sesuai jadwal resmi WIB.",
+          locked: true,
+          startAtMs,
+          endAtMs
+        });
+        return;
+      }
+      if (endAtMs && now > endAtMs) {
+        res.status(403).json({
+          error: "Periode pelaksanaan Try Out telah berakhir.",
+          locked: true,
+          startAtMs,
+          endAtMs
+        });
+        return;
+      }
       if (fsExam && typeof fsExam.durationMinutes === "number") {
         durationMinutes = Math.min(300, Math.max(5, fsExam.durationMinutes));
       } else if (fallbackExam) {
         durationMinutes = fallbackExam.durationMinutes;
       }
-      const startedAtMs = Date.now();
+      const startedAtMs = now;
       const deadlineAtMs = startedAtMs + durationMinutes * 60 * 1e3;
       const payload = `${uid}:${attemptId}:${examId}:${startedAtMs}:${deadlineAtMs}`;
       const sessionSignature = signHmac(payload);

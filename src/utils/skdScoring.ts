@@ -28,6 +28,85 @@ export interface SkdScoreSummary {
   weakTopics: { category: CategoryCode; subcategory: string; accuracy: number }[];
 }
 
+export const TRYOUT_AKBAR_START_MS = 1797469200000; // 17 Desember 2026 08:00:00 WIB (UTC+7)
+export const TRYOUT_AKBAR_END_MS = 1797512400000; // 17 Desember 2026 20:00:00 WIB (UTC+7)
+
+export const CPNS_AGENCY_OPTIONS: string[] = [
+  'Kementerian Keuangan',
+  'Kementerian Hukum',
+  'Kejaksaan Agung RI',
+  'Mahkamah Agung RI',
+  'Kementerian Kesehatan',
+  'Kementerian Agama',
+  'Kementerian Pendidikan Tinggi, Sains, dan Teknologi',
+  'Kementerian Dalam Negeri',
+  'Kementerian Perhubungan',
+  'Kementerian Komunikasi dan Digital',
+  'Badan Kepegawaian Negara (BKN)',
+  'Badan Pemeriksa Keuangan (BPK)',
+  'Badan Pengawasan Keuangan dan Pembangunan (BPKP)',
+  'Pemerintah Provinsi / Kabupaten / Kota (Pemda)',
+];
+
+export interface ExamAccessWindowState {
+  status: 'open' | 'upcoming' | 'ended';
+  startAtMs: number | null;
+  endAtMs: number | null;
+  remainingToStartMs: number;
+  remainingToEndMs: number;
+}
+
+export function getExamAccessWindowState(
+  exam: Pick<ExamConfig, 'startAtMs' | 'endAtMs'> | null | undefined,
+  serverNowMs: number
+): ExamAccessWindowState {
+  const startAtMs =
+    typeof exam?.startAtMs === 'number' && Number.isFinite(exam.startAtMs) && exam.startAtMs > 0
+      ? exam.startAtMs
+      : null;
+  const endAtMs =
+    typeof exam?.endAtMs === 'number' && Number.isFinite(exam.endAtMs) && exam.endAtMs > 0
+      ? exam.endAtMs
+      : null;
+
+  if (startAtMs !== null && serverNowMs < startAtMs) {
+    return {
+      status: 'upcoming',
+      startAtMs,
+      endAtMs,
+      remainingToStartMs: Math.max(0, startAtMs - serverNowMs),
+      remainingToEndMs: endAtMs !== null ? Math.max(0, endAtMs - serverNowMs) : 0,
+    };
+  }
+
+  if (endAtMs !== null && serverNowMs > endAtMs) {
+    return {
+      status: 'ended',
+      startAtMs,
+      endAtMs,
+      remainingToStartMs: 0,
+      remainingToEndMs: 0,
+    };
+  }
+
+  return {
+    status: 'open',
+    startAtMs,
+    endAtMs,
+    remainingToStartMs: 0,
+    remainingToEndMs: endAtMs !== null ? Math.max(0, endAtMs - serverNowMs) : 0,
+  };
+}
+
+export function normalizeTargetAgency(value: string | null | undefined): string {
+  return (value || '').trim().replace(/\s+/g, ' ').slice(0, 120);
+}
+
+export function isValidTargetAgency(value: string | null | undefined): boolean {
+  const clean = normalizeTargetAgency(value);
+  return clean.length >= 3 && clean.length <= 120;
+}
+
 export function computeRemainingSeconds(deadlineAtMs: number, serverNowMs: number): number {
   return Math.max(0, Math.floor((deadlineAtMs - serverNowMs) / 1000));
 }
