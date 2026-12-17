@@ -135,6 +135,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'category', 'subcategory', 'prompt', 'imageUrl', 'tableData',
           'formulaText', 'optionA', 'optionB', 'optionC', 'optionD', 'optionE',
+          'optionAImageUrl', 'optionBImageUrl', 'optionCImageUrl', 'optionDImageUrl', 'optionEImageUrl',
           'difficulty', 'tags', 'status', 'isFreeDrilling', 'examIds',
           'createdAt', 'updatedAt', 'createdBy'
         ])
@@ -142,7 +143,7 @@ service cloud.firestore {
         && data.category in ['TWK', 'TIU', 'TKP']
         && isStr(data.subcategory, 1, 100)
         && isStr(data.prompt, 3, 4000)
-        && (!('imageUrl' in data) || isStr(data.imageUrl, 0, 500))
+        && (!('imageUrl' in data) || isStr(data.imageUrl, 0, 450000))
         && (!('tableData' in data) || isStr(data.tableData, 0, 4000))
         && (!('formulaText' in data) || isStr(data.formulaText, 0, 1000))
         && isStr(data.optionA, 1, 1000)
@@ -150,6 +151,11 @@ service cloud.firestore {
         && isStr(data.optionC, 1, 1000)
         && isStr(data.optionD, 1, 1000)
         && isStr(data.optionE, 1, 1000)
+        && (!('optionAImageUrl' in data) || isStr(data.optionAImageUrl, 0, 200000))
+        && (!('optionBImageUrl' in data) || isStr(data.optionBImageUrl, 0, 200000))
+        && (!('optionCImageUrl' in data) || isStr(data.optionCImageUrl, 0, 200000))
+        && (!('optionDImageUrl' in data) || isStr(data.optionDImageUrl, 0, 200000))
+        && (!('optionEImageUrl' in data) || isStr(data.optionEImageUrl, 0, 200000))
         && (!('difficulty' in data) || data.difficulty in ['Mudah', 'Sedang', 'Sulit'])
         && (!('tags' in data) || (data.tags is list && data.tags.size() <= 15))
         && (!('examIds' in data) || (data.examIds is list && data.examIds.size() <= 50))

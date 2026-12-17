@@ -353,11 +353,27 @@ export function DrillingView() {
         </div>
       </div>
 
-      <p className="text-sm sm:text-base text-[#0F172A] leading-relaxed">{activeQ.prompt}</p>
+      <p className="text-sm sm:text-base text-[#0F172A] leading-relaxed whitespace-pre-line">
+        {activeQ.prompt}
+      </p>
+
+      {activeQ.imageUrl && (
+        <div>
+          <img
+            src={activeQ.imageUrl}
+            alt="Ilustrasi soal drilling"
+            referrerPolicy="no-referrer"
+            className="max-h-72 rounded-xl border border-slate-200 object-contain bg-slate-50"
+          />
+        </div>
+      )}
 
       <div className="space-y-2.5">
         {(['A', 'B', 'C', 'D', 'E'] as OptionLetter[]).map((opt) => {
           const text = activeQ[`option${opt}` as keyof QuestionCombined] as string;
+          const optImg = activeQ[`option${opt}ImageUrl` as keyof QuestionCombined] as
+            | string
+            | undefined;
           const isKey = activeQ.privateAnswer?.correctAnswer === opt;
           const isChosen = chosen === opt;
 
@@ -372,12 +388,22 @@ export function DrillingView() {
               key={opt}
               type="button"
               onClick={() => handleChooseOption(activeQ, opt)}
-              className={`w-full text-left p-3.5 rounded-xl border flex items-center gap-3 transition-colors ${style}`}
+              className={`w-full text-left p-3.5 rounded-xl border flex items-start gap-3 transition-colors ${style}`}
             >
               <span className="w-7 h-7 rounded-full bg-white border border-slate-300 flex items-center justify-center text-xs font-bold shrink-0">
                 {opt}
               </span>
-              <span className="text-sm text-[#0F172A]">{text}</span>
+              <div className="space-y-1.5 min-w-0">
+                {text && <span className="block text-sm text-[#0F172A]">{text}</span>}
+                {optImg && (
+                  <img
+                    src={optImg}
+                    alt={`Ilustrasi opsi ${opt}`}
+                    referrerPolicy="no-referrer"
+                    className="max-h-24 rounded border border-slate-200 object-contain bg-white"
+                  />
+                )}
+              </div>
             </button>
           );
         })}

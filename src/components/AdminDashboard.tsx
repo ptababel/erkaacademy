@@ -12,6 +12,7 @@ import {
   Eye,
   FileSpreadsheet,
   FolderKanban,
+  Image as ImageIcon,
   LayoutDashboard,
   Menu,
   Package,
@@ -55,7 +56,7 @@ import { db, handleFirestoreError, OperationType, uploadImageAsset } from '../li
 import { useAuth } from '../context/AuthContext';
 import { useToast } from './Toast';
 import { formatRupiah, formatWIB, formatWibDateTimeInput, parseWibDateTimeInput } from '../utils/formatters';
-import { sortLeaderboardEntries } from '../utils/skdScoring';
+import { sanitizeQuestionImageUrl, sortLeaderboardEntries } from '../utils/skdScoring';
 import {
   downloadQuestionTemplateXlsx,
   exportQuestionsToXlsx,
@@ -138,6 +139,9 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
   // Modals / forms
   const [qModalOpen, setQModalOpen] = useState(false);
   const [editingQuestion, setEditingQuestion] = useState<Partial<QuestionCombined> | null>(null);
+  const [uploadingQImage, setUploadingQImage] = useState(false);
+  const [uploadingOptImage, setUploadingOptImage] = useState<OptionLetter | null>(null);
+  const [showOptionImages, setShowOptionImages] = useState(false);
   const [deletingQuestion, setDeletingQuestion] = useState<QuestionCombined | null>(null);
   const [assignToFreeExam, setAssignToFreeExam] = useState<boolean>(true);
   const [showAllQuestions, setShowAllQuestions] = useState<boolean>(false);
@@ -527,17 +531,35 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
     const cat = (editingQuestion.category || 'TWK') as CategoryCode;
     const correct = (editingQuestion.privateAnswer?.correctAnswer || 'A') as OptionLetter;
 
+    const sanitizeOptImg = (val?: string) => sanitizeQuestionImageUrl(val, 200000);
+    const optTextOrDefault = (opt: OptionLetter, rawText?: string, optImg?: string) => {
+      const cleaned = (rawText || '').trim();
+      if (cleaned) return cleaned;
+      return optImg ? `Gambar ${opt}` : '';
+    };
+
+    const optAImg = sanitizeOptImg(editingQuestion.optionAImageUrl);
+    const optBImg = sanitizeOptImg(editingQuestion.optionBImageUrl);
+    const optCImg = sanitizeOptImg(editingQuestion.optionCImageUrl);
+    const optDImg = sanitizeOptImg(editingQuestion.optionDImageUrl);
+    const optEImg = sanitizeOptImg(editingQuestion.optionEImageUrl);
+
     const pubDoc: QuestionPublic = {
       id: qId,
       category: cat,
       subcategory: (editingQuestion.subcategory || 'Pilar Negara').trim(),
       prompt: (editingQuestion.prompt || '').trim(),
-      imageUrl: editingQuestion.imageUrl || '',
-      optionA: (editingQuestion.optionA || '').trim(),
-      optionB: (editingQuestion.optionB || '').trim(),
-      optionC: (editingQuestion.optionC || '').trim(),
-      optionD: (editingQuestion.optionD || '').trim(),
-      optionE: (editingQuestion.optionE || '').trim(),
+      imageUrl: sanitizeQuestionImageUrl(editingQuestion.imageUrl, 450000),
+      optionA: optTextOrDefault('A', editingQuestion.optionA, optAImg),
+      optionB: optTextOrDefault('B', editingQuestion.optionB, optBImg),
+      optionC: optTextOrDefault('C', editingQuestion.optionC, optCImg),
+      optionD: optTextOrDefault('D', editingQuestion.optionD, optDImg),
+      optionE: optTextOrDefault('E', editingQuestion.optionE, optEImg),
+      ...(optAImg ? { optionAImageUrl: optAImg } : {}),
+      ...(optBImg ? { optionBImageUrl: optBImg } : {}),
+      ...(optCImg ? { optionCImageUrl: optCImg } : {}),
+      ...(optDImg ? { optionDImageUrl: optDImg } : {}),
+      ...(optEImg ? { optionEImageUrl: optEImg } : {}),
       difficulty: (editingQuestion.difficulty || 'Sedang') as DifficultyLevel,
       tags: editingQuestion.tags || ['Reguler'],
       status: (editingQuestion.status || 'published') as 'draft' | 'published' | 'archived',
@@ -663,6 +685,7 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
             category: r.category,
             subcategory: r.subcategory,
             prompt: r.prompt,
+            ...(r.imageUrl ? { imageUrl: sanitizeQuestionImageUrl(r.imageUrl, 450000) } : {}),
             optionA: r.optionA,
             optionB: r.optionB,
             optionC: r.optionC,
@@ -1539,6 +1562,7 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                           explanation: '',
                         },
                       });
+                      setShowOptionImages(false);
                       setAssignToFreeExam(true);
                       setQModalOpen(true);
                     }}
@@ -1650,7 +1674,31 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                               <span className="font-bold text-[#2563EB]">{q.category}</span>
                               <div className="text-[11px] text-slate-500">{q.subcategory}</div>
                             </td>
-                            <td className="py-3 px-4 max-w-md truncate">{q.prompt}</td>
+                            <td className="py-3 px-4 max-w-md">
+                              <div className="flex items-center gap-2.5">
+                                {q.imageUrl && (
+                                  <img
+                                    src={q.imageUrl}
+                                    alt={`Gambar ${q.id}`}
+                                    className="w-10 h-10 rounded-lg border border-slate-200 object-cover shrink-0 bg-slate-50"
+                                  />
+                                )}
+                                <div className="min-w-0">
+                                  <div className="truncate">{q.prompt}</div>
+                                  {(q.imageUrl ||
+                                    q.optionAImageUrl ||
+                                    q.optionBImageUrl ||
+                                    q.optionCImageUrl ||
+                                    q.optionDImageUrl ||
+                                    q.optionEImageUrl) && (
+                                    <span className="inline-flex items-center gap-1 mt-0.5 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-bold">
+                                      <ImageIcon className="w-2.5 h-2.5" />
+                                      Soal Bergambar
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
                             <td className="py-3 px-4 font-bold">
                               {q.privateAnswer?.correctAnswer || '-'}
                             </td>
@@ -1687,6 +1735,15 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                                 type="button"
                                 onClick={() => {
                                   setEditingQuestion(q);
+                                  setShowOptionImages(
+                                    Boolean(
+                                      q.optionAImageUrl ||
+                                        q.optionBImageUrl ||
+                                        q.optionCImageUrl ||
+                                        q.optionDImageUrl ||
+                                        q.optionEImageUrl
+                                    )
+                                  );
                                   setAssignToFreeExam(
                                     Boolean(freeExam?.questionIds?.includes(q.id))
                                   );
@@ -1703,6 +1760,15 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                                     ...q,
                                     id: `${q.id}_copy_${Date.now().toString().slice(-4)}`,
                                   });
+                                  setShowOptionImages(
+                                    Boolean(
+                                      q.optionAImageUrl ||
+                                        q.optionBImageUrl ||
+                                        q.optionCImageUrl ||
+                                        q.optionDImageUrl ||
+                                        q.optionEImageUrl
+                                    )
+                                  );
                                   setAssignToFreeExam(true);
                                   setQModalOpen(true);
                                 }}
@@ -2604,10 +2670,41 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
 
       {/* Question Editor Modal */}
       {qModalOpen && editingQuestion && (
-        <div className="fixed inset-0 z-[95] flex items-center justify-center bg-[#0F172A]/60 p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-[95] flex items-start sm:items-center justify-center bg-[#0F172A]/60 p-4 overflow-y-auto">
           <form
             onSubmit={handleSaveQuestion}
-            className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full p-6 space-y-3 my-auto text-xs"
+            onPaste={async (e) => {
+              const items = e.clipboardData?.items;
+              if (!items) return;
+              for (let i = 0; i < items.length; i++) {
+                const item = items[i];
+                if (item.type.startsWith('image/')) {
+                  const file = item.getAsFile();
+                  if (!file) continue;
+                  e.preventDefault();
+                  setUploadingQImage(true);
+                  try {
+                    const res = await uploadImageAsset(file, 'question_images', {
+                      maxDim: 960,
+                      maxChars: 380000,
+                    });
+                    setEditingQuestion((prev) =>
+                      prev ? { ...prev, imageUrl: res.url } : prev
+                    );
+                    showToast('Gambar dari clipboard berhasil ditempel ke soal.', 'success');
+                  } catch (err) {
+                    showToast(
+                      err instanceof Error ? err.message : 'Gagal memproses gambar clipboard.',
+                      'error'
+                    );
+                  } finally {
+                    setUploadingQImage(false);
+                  }
+                  break;
+                }
+              }
+            }}
+            className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full p-6 space-y-3 my-auto max-h-[92vh] overflow-y-auto text-xs"
           >
             <div className="flex justify-between items-center">
               <div>
@@ -2704,21 +2801,229 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {(['A', 'B', 'C', 'D', 'E'] as OptionLetter[]).map((opt) => (
-                <div key={opt}>
-                  <label className="block font-bold mb-0.5">Opsi {opt}</label>
-                  <input
-                    type="text"
-                    required
-                    value={(editingQuestion[`option${opt}` as keyof QuestionPublic] as string) || ''}
-                    onChange={(e) =>
-                      setEditingQuestion({ ...editingQuestion, [`option${opt}`]: e.target.value })
-                    }
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300"
+            {/* Upload / URL Gambar Soal (Figural / Grafik / Ilustrasi) */}
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-bold text-[#0F172A]">
+                  <ImageIcon className="w-4 h-4 text-[#2563EB]" />
+                  <span>Gambar Soal (Opsional — Figural / Grafik / Pola)</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label className="px-3 py-1.5 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{uploadingQImage ? 'Mengunggah...' : 'Upload Gambar'}</span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      disabled={uploadingQImage}
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        setUploadingQImage(true);
+                        try {
+                          const res = await uploadImageAsset(file, 'question_images', {
+                            maxDim: 960,
+                            maxChars: 380000,
+                          });
+                          setEditingQuestion((prev) =>
+                            prev ? { ...prev, imageUrl: res.url } : prev
+                          );
+                          showToast('Gambar soal berhasil diunggah.', 'success');
+                        } catch (err) {
+                          showToast(
+                            err instanceof Error ? err.message : 'Gagal mengunggah gambar soal.',
+                            'error'
+                          );
+                        } finally {
+                          setUploadingQImage(false);
+                        }
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                  {editingQuestion.imageUrl && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingQuestion((prev) => (prev ? { ...prev, imageUrl: '' } : prev))
+                      }
+                      className="px-2.5 py-1.5 rounded-lg bg-red-50 text-[#EF4444] hover:bg-red-100 font-bold"
+                    >
+                      Hapus Gambar
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <p className="text-[11px] text-slate-500">
+                Upload JPG/PNG/WEBP, tempel langsung screenshot dengan <strong>Ctrl+V</strong> di form ini, atau tempel tautan URL gambar di bawah.
+              </p>
+
+              <input
+                type="text"
+                value={
+                  editingQuestion.imageUrl?.startsWith('data:image/')
+                    ? ''
+                    : editingQuestion.imageUrl || ''
+                }
+                onChange={(e) =>
+                  setEditingQuestion({ ...editingQuestion, imageUrl: e.target.value })
+                }
+                placeholder={
+                  editingQuestion.imageUrl?.startsWith('data:image/')
+                    ? 'Gambar terunggah tersimpan langsung (isi URL jika ingin mengganti dengan tautan)'
+                    : 'Atau tempel URL gambar soal (https://...)'
+                }
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+              />
+
+              {editingQuestion.imageUrl && (
+                <div className="p-2 bg-white rounded-xl border border-slate-200 flex justify-center">
+                  <img
+                    src={editingQuestion.imageUrl}
+                    alt="Preview gambar soal"
+                    referrerPolicy="no-referrer"
+                    className="max-h-56 rounded-lg object-contain"
                   />
                 </div>
-              ))}
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {(['A', 'B', 'C', 'D', 'E'] as OptionLetter[]).map((opt) => {
+                const imgKey = `option${opt}ImageUrl` as
+                  | 'optionAImageUrl'
+                  | 'optionBImageUrl'
+                  | 'optionCImageUrl'
+                  | 'optionDImageUrl'
+                  | 'optionEImageUrl';
+                const hasOptImg = Boolean(editingQuestion[imgKey]);
+                return (
+                  <div key={opt}>
+                    <label className="block font-bold mb-0.5">Opsi {opt}</label>
+                    <input
+                      type="text"
+                      required={!hasOptImg}
+                      value={(editingQuestion[`option${opt}` as keyof QuestionPublic] as string) || ''}
+                      placeholder={hasOptImg ? `Label teks opsi ${opt} (opsional)` : ''}
+                      onChange={(e) =>
+                        setEditingQuestion({ ...editingQuestion, [`option${opt}`]: e.target.value })
+                      }
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowOptionImages((v) => !v)}
+                className="text-[11px] font-bold text-[#2563EB] hover:underline inline-flex items-center gap-1"
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                {showOptionImages
+                  ? 'Sembunyikan Gambar Pilihan Jawaban (A–E)'
+                  : '+ Tambah Gambar di Pilihan Jawaban A–E (Opsional)'}
+              </button>
+
+              {showOptionImages && (
+                <div className="mt-2 p-3 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {(['A', 'B', 'C', 'D', 'E'] as OptionLetter[]).map((opt) => {
+                    const imgKey = `option${opt}ImageUrl` as
+                      | 'optionAImageUrl'
+                      | 'optionBImageUrl'
+                      | 'optionCImageUrl'
+                      | 'optionDImageUrl'
+                      | 'optionEImageUrl';
+                    const optUrl = (editingQuestion[imgKey] as string) || '';
+                    return (
+                      <div
+                        key={opt}
+                        className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-[#0F172A]">Gambar Opsi {opt}</span>
+                          <div className="flex items-center gap-1.5">
+                            <label className="px-2 py-1 rounded bg-blue-50 text-[#2563EB] hover:bg-blue-100 font-bold cursor-pointer">
+                              {uploadingOptImage === opt ? 'Upload...' : 'Upload'}
+                              <input
+                                type="file"
+                                accept="image/jpeg,image/png,image/webp"
+                                disabled={uploadingOptImage === opt}
+                                onChange={async (e) => {
+                                  const file = e.target.files?.[0];
+                                  e.target.value = '';
+                                  if (!file) return;
+                                  setUploadingOptImage(opt);
+                                  try {
+                                    const res = await uploadImageAsset(file, 'question_images', {
+                                      maxDim: 420,
+                                      maxChars: 160000,
+                                    });
+                                    setEditingQuestion((prev) =>
+                                      prev ? { ...prev, [imgKey]: res.url } : prev
+                                    );
+                                    showToast(`Gambar opsi ${opt} berhasil diunggah.`, 'success');
+                                  } catch (err) {
+                                    showToast(
+                                      err instanceof Error
+                                        ? err.message
+                                        : `Gagal mengunggah gambar opsi ${opt}.`,
+                                      'error'
+                                    );
+                                  } finally {
+                                    setUploadingOptImage(null);
+                                  }
+                                }}
+                                className="hidden"
+                              />
+                            </label>
+                            {optUrl && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditingQuestion((prev) =>
+                                    prev ? { ...prev, [imgKey]: '' } : prev
+                                  )
+                                }
+                                className="px-2 py-1 rounded bg-red-50 text-[#EF4444] font-bold"
+                              >
+                                Hapus
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <input
+                          type="text"
+                          value={optUrl.startsWith('data:image/') ? '' : optUrl}
+                          onChange={(e) =>
+                            setEditingQuestion((prev) =>
+                              prev ? { ...prev, [imgKey]: e.target.value } : prev
+                            )
+                          }
+                          placeholder={
+                            optUrl.startsWith('data:image/')
+                              ? 'Gambar terunggah tersimpan'
+                              : `URL gambar opsi ${opt} (opsional)`
+                          }
+                          className="w-full px-2 py-1 rounded border border-slate-300 text-[11px]"
+                        />
+                        {optUrl && (
+                          <img
+                            src={optUrl}
+                            alt={`Preview opsi ${opt}`}
+                            referrerPolicy="no-referrer"
+                            className="max-h-24 rounded border border-slate-100 object-contain"
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {editingQuestion.category === 'TKP' && (
@@ -2812,9 +3117,10 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-[#2563EB] text-white font-bold"
+                disabled={uploadingQImage || Boolean(uploadingOptImage)}
+                className="px-4 py-2 rounded-xl bg-[#2563EB] text-white font-bold disabled:opacity-50"
               >
-                Simpan Soal
+                {uploadingQImage || uploadingOptImage ? 'Mengunggah Gambar...' : 'Simpan Soal'}
               </button>
             </div>
           </form>
@@ -2823,8 +3129,8 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
 
       {/* CAT Preview Modal */}
       {previewQuestion && (
-        <div className="fixed inset-0 z-[95] flex items-center justify-center bg-[#0F172A]/60 p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-xl w-full p-6 space-y-4">
+        <div className="fixed inset-0 z-[95] flex items-center justify-center bg-[#0F172A]/60 p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-xl w-full p-6 space-y-4 my-auto max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center">
               <span className="text-xs font-bold text-[#2563EB]">
                 Preview Tampilan CAT · {previewQuestion.category} ({previewQuestion.subcategory})
@@ -2833,19 +3139,47 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                 <X className="w-5 h-5 text-slate-400" />
               </button>
             </div>
-            <p className="text-sm text-[#0F172A] leading-relaxed">{previewQuestion.prompt}</p>
+            <p className="text-sm text-[#0F172A] leading-relaxed whitespace-pre-line">
+              {previewQuestion.prompt}
+            </p>
+            {previewQuestion.imageUrl && (
+              <div className="flex justify-center bg-slate-50 p-2 rounded-xl border border-slate-200">
+                <img
+                  src={previewQuestion.imageUrl}
+                  alt="Ilustrasi soal preview"
+                  referrerPolicy="no-referrer"
+                  className="max-h-64 rounded-lg object-contain"
+                />
+              </div>
+            )}
             <div className="space-y-2">
-              {(['A', 'B', 'C', 'D', 'E'] as OptionLetter[]).map((opt) => (
-                <div
-                  key={opt}
-                  className="p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs flex items-center gap-3"
-                >
-                  <span className="w-6 h-6 rounded-full bg-white border border-slate-300 flex items-center justify-center font-bold">
-                    {opt}
-                  </span>
-                  <span>{previewQuestion[`option${opt}` as keyof QuestionPublic] as string}</span>
-                </div>
-              ))}
+              {(['A', 'B', 'C', 'D', 'E'] as OptionLetter[]).map((opt) => {
+                const optImg = previewQuestion[
+                  `option${opt}ImageUrl` as keyof QuestionPublic
+                ] as string | undefined;
+                const optText = previewQuestion[`option${opt}` as keyof QuestionPublic] as string;
+                return (
+                  <div
+                    key={opt}
+                    className="p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs flex items-start gap-3"
+                  >
+                    <span className="w-6 h-6 rounded-full bg-white border border-slate-300 flex items-center justify-center font-bold shrink-0">
+                      {opt}
+                    </span>
+                    <div className="space-y-1.5">
+                      {optText && <div>{optText}</div>}
+                      {optImg && (
+                        <img
+                          src={optImg}
+                          alt={`Opsi ${opt}`}
+                          referrerPolicy="no-referrer"
+                          className="max-h-24 rounded border border-slate-200 object-contain bg-white"
+                        />
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

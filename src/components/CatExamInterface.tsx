@@ -16,6 +16,7 @@ import {
   Send,
   WifiOff,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import {
   collection,
@@ -76,6 +77,7 @@ export function CatExamInterface({
   const [examStarted, setExamStarted] = useState(false);
   const [loading, setLoading] = useState(true);
   const [questions, setQuestions] = useState<QuestionPublic[]>([]);
+  const [zoomedImageUrl, setZoomedImageUrl] = useState<string | null>(null);
   const [attemptId, setAttemptId] = useState<string>('');
   const [attemptNumber, setAttemptNumber] = useState(1);
   const [startedAtMs, setStartedAtMs] = useState<number>(Date.now());
@@ -1257,12 +1259,23 @@ export function CatExamInterface({
 
               {currentQuestion.imageUrl && (
                 <div className="mt-4">
-                  <img
-                    src={currentQuestion.imageUrl}
-                    alt={`Ilustrasi soal ${currentIndex + 1}`}
-                    referrerPolicy="no-referrer"
-                    className="max-h-72 rounded-xl border border-slate-200 object-contain"
-                  />
+                  <button
+                    type="button"
+                    onClick={() => setZoomedImageUrl(currentQuestion.imageUrl || null)}
+                    className="group relative inline-block rounded-xl border border-slate-200 bg-slate-50/70 p-2 hover:border-[#2563EB] transition-colors"
+                    aria-label="Perbesar gambar soal"
+                  >
+                    <img
+                      src={currentQuestion.imageUrl}
+                      alt={`Ilustrasi soal ${currentIndex + 1}`}
+                      referrerPolicy="no-referrer"
+                      className="max-h-72 rounded-lg object-contain"
+                    />
+                    <span className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 group-hover:text-[#2563EB]">
+                      <ZoomIn className="w-3.5 h-3.5" />
+                      Klik untuk perbesar gambar
+                    </span>
+                  </button>
                 </div>
               )}
 
@@ -1276,11 +1289,14 @@ export function CatExamInterface({
               <div className="mt-6 space-y-2.5" role="radiogroup" aria-label="Pilihan Jawaban">
                 {(['A', 'B', 'C', 'D', 'E'] as OptionLetter[]).map((letter) => {
                   const optText = currentQuestion[`option${letter}` as keyof QuestionPublic] as string;
+                  const optImg = currentQuestion[
+                    `option${letter}ImageUrl` as keyof QuestionPublic
+                  ] as string | undefined;
                   const isSelected = answers[currentQuestion.id] === letter;
                   return (
                     <label
                       key={letter}
-                      className={`flex items-center gap-3.5 p-3.5 rounded-xl border cursor-pointer transition-colors ${
+                      className={`flex items-start gap-3.5 p-3.5 rounded-xl border cursor-pointer transition-colors ${
                         isSelected
                           ? 'border-[#2563EB] bg-blue-50/70'
                           : 'border-slate-200 bg-slate-50/50 hover:bg-slate-100/70'
@@ -1295,7 +1311,7 @@ export function CatExamInterface({
                         className="sr-only"
                       />
                       <span
-                        className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                        className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 mt-0.5 ${
                           isSelected
                             ? 'bg-[#2563EB] text-white'
                             : 'bg-white border border-slate-300 text-slate-700'
@@ -1303,7 +1319,19 @@ export function CatExamInterface({
                       >
                         {letter}
                       </span>
-                      <span className="text-sm text-[#0F172A] leading-snug">{optText}</span>
+                      <div className="space-y-2 min-w-0">
+                        {optText && (
+                          <span className="block text-sm text-[#0F172A] leading-snug">{optText}</span>
+                        )}
+                        {optImg && (
+                          <img
+                            src={optImg}
+                            alt={`Ilustrasi opsi ${letter}`}
+                            referrerPolicy="no-referrer"
+                            className="max-h-28 rounded-lg border border-slate-200 bg-white object-contain"
+                          />
+                        )}
+                      </div>
                     </label>
                   );
                 })}
@@ -1427,6 +1455,34 @@ export function CatExamInterface({
           </div>
         )}
       </ConfirmModal>
+
+      {/* Lightbox Zoom Image Modal */}
+      {zoomedImageUrl && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-[#0F172A]/80 p-4"
+          onClick={() => setZoomedImageUrl(null)}
+        >
+          <div
+            className="relative max-w-4xl w-full bg-white rounded-2xl p-3 border border-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setZoomedImageUrl(null)}
+              aria-label="Tutup perbesaran gambar"
+              className="absolute top-3 right-3 p-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <img
+              src={zoomedImageUrl}
+              alt="Tampilan penuh gambar soal"
+              referrerPolicy="no-referrer"
+              className="max-h-[82vh] w-full object-contain rounded-xl"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

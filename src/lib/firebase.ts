@@ -113,34 +113,60 @@ export function validateUploadFile(file: File): string | null {
   return null;
 }
 
-async function compressImageToDataUrl(file: File, maxDim = 960): Promise<string> {
+async function compressImageToDataUrl(
+  file: File,
+  maxDim = 960,
+  maxChars = 380000
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
-        const canvas = document.createElement('canvas');
-        let { width, height } = img;
-        if (width > maxDim || height > maxDim) {
-          if (width > height) {
-            height = Math.round((height * maxDim) / width);
-            width = maxDim;
-          } else {
-            width = Math.round((width * maxDim) / height);
-            height = maxDim;
+        const renderAtScale = (dimLimit: number, quality: number) => {
+          const canvas = document.createElement('canvas');
+          let { width, height } = img;
+          if (width > dimLimit || height > dimLimit) {
+            if (width > height) {
+              height = Math.round((height * dimLimit) / width);
+              width = dimLimit;
+            } else {
+              width = Math.round((width * dimLimit) / height);
+              height = dimLimit;
+            }
           }
+          canvas.width = Math.max(1, width);
+          canvas.height = Math.max(1, height);
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return String(reader.result);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const webpUrl = canvas.toDataURL('image/webp', quality);
+          if (webpUrl.startsWith('data:image/webp')) {
+            return webpUrl;
+          }
+          return canvas.toDataURL('image/jpeg', quality);
+        };
+
+        let currentDim = maxDim;
+        let currentQuality = 0.88;
+        let dataUrl = renderAtScale(currentDim, currentQuality);
+
+        // Iteratively step down if fallback data URL exceeds Firestore field ceiling
+        while (dataUrl.length > maxChars && (currentQuality > 0.5 || currentDim > 360)) {
+          if (currentQuality > 0.55) {
+            currentQuality = Math.max(0.5, currentQuality - 0.14);
+          } else {
+            currentDim = Math.max(360, Math.round(currentDim * 0.75));
+          }
+          dataUrl = renderAtScale(currentDim, currentQuality);
         }
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(String(reader.result));
+
+        if (dataUrl.length > maxChars) {
+          reject(new Error('Ukuran gambar terlalu besar setelah dikompresi. Gunakan gambar lebih kecil atau URL gambar.'));
           return;
         }
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, width, height);
-        ctx.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
         resolve(dataUrl);
       };
       img.onerror = () => reject(new Error('Gagal memproses gambar.'));
@@ -153,12 +179,16 @@ async function compressImageToDataUrl(file: File, maxDim = 960): Promise<string>
 
 export async function uploadImageAsset(
   file: File,
-  folder: 'payment_proofs' | 'question_images' | 'branding'
+  folder: 'payment_proofs' | 'question_images' | 'branding',
+  options?: { maxDim?: number; maxChars?: number }
 ): Promise<{ url: string; storageMode: 'firebase_storage' | 'compressed_fallback' }> {
   const validationErr = validateUploadFile(file);
   if (validationErr) {
     throw new Error(validationErr);
   }
+
+  const maxDim = options?.maxDim ?? 960;
+  const maxChars = options?.maxChars ?? 380000;
 
   try {
     const safeName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
@@ -174,7 +204,7 @@ export async function uploadImageAsset(
     return { url, storageMode: 'firebase_storage' };
   } catch {
     // Graceful fallback if Firebase Storage bucket or CORS is not yet configured
-    const compressedUrl = await compressImageToDataUrl(file);
+    const compressedUrl = await compressImageToDataUrl(file, maxDim, maxChars);
     return { url: compressedUrl, storageMode: 'compressed_fallback' };
   }
 }

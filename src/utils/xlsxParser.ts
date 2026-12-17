@@ -7,6 +7,7 @@ export interface ParsedQuestionRow {
   category: CategoryCode;
   subcategory: string;
   prompt: string;
+  imageUrl?: string;
   optionA: string;
   optionB: string;
   optionC: string;
@@ -45,6 +46,7 @@ export const EXPECTED_IMPORT_COLUMNS = [
   'REFERENSI',
   'TINGKAT_KESULITAN',
   'TAG',
+  'GAMBAR_SOAL',
 ];
 
 export function validateAndNormalizeRow(raw: Record<string, unknown>, rowIndex: number): ParsedQuestionRow {
@@ -111,12 +113,15 @@ export function validateAndNormalizeRow(raw: Record<string, unknown>, rowIndex: 
   const tagsRaw = str('TAG');
   const tags = tagsRaw ? tagsRaw.split(',').map((t) => t.trim()).filter(Boolean) : ['Reguler'];
 
+  const imageUrl = str('GAMBAR_SOAL') || str('IMAGE_URL');
+
   return {
     rowIndex,
     id: id.replace(/[^a-zA-Z0-9_-]/g, '_'),
     category,
     subcategory,
     prompt,
+    ...(imageUrl ? { imageUrl } : {}),
     optionA,
     optionB,
     optionC,
@@ -218,6 +223,7 @@ export function exportQuestionsToXlsx(questions: QuestionCombined[]): void {
     REFERENSI: q.privateAnswer?.reference || '',
     TINGKAT_KESULITAN: q.difficulty,
     TAG: (q.tags || []).join(','),
+    GAMBAR_SOAL: q.imageUrl || '',
   }));
   const ws = XLSX.utils.json_to_sheet(rows, { header: EXPECTED_IMPORT_COLUMNS });
   const wb = XLSX.utils.book_new();

@@ -108,6 +108,26 @@ export function isValidTargetAgency(value: string | null | undefined): boolean {
   return clean.length >= 3 && clean.length <= 120;
 }
 
+export function sanitizeQuestionImageUrl(value: string | null | undefined, maxChars = 450000): string {
+  const trimmed = (value || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.length > maxChars) return '';
+  if (
+    /^https?:\/\//i.test(trimmed) ||
+    trimmed.startsWith('/') ||
+    /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return '';
+}
+
+export function isValidQuestionImageUrl(value: string | null | undefined, maxChars = 450000): boolean {
+  const trimmed = (value || '').trim();
+  if (!trimmed) return true;
+  return sanitizeQuestionImageUrl(trimmed, maxChars) !== '';
+}
+
 export function computeRemainingSeconds(deadlineAtMs: number, serverNowMs: number): number {
   return Math.max(0, Math.floor((deadlineAtMs - serverNowMs) / 1000));
 }

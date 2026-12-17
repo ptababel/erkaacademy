@@ -9,8 +9,10 @@ import {
   evaluateSkdAttempt,
   getExamAccessWindowState,
   isAttemptExpired,
+  isValidQuestionImageUrl,
   isValidTargetAgency,
   normalizeTargetAgency,
+  sanitizeQuestionImageUrl,
   shouldUpdateLeaderboard,
   sortLeaderboardEntries,
 } from './skdScoring';
@@ -191,4 +193,29 @@ test('CPNS target agency validation requires non-empty institution >= 3 characte
   assert.equal(CPNS_AGENCY_OPTIONS.includes('Kementerian Kehutanan'), true);
   assert.equal(isValidTargetAgency('Kementerian Kehutanan'), true);
   assert.equal(normalizeTargetAgency('   Kejaksaan   Agung   RI  '), 'Kejaksaan Agung RI');
+});
+
+test('question image URL sanitizer accepts safe URLs, local paths, and base64 data URLs while rejecting unsafe schemes', () => {
+  assert.equal(isValidQuestionImageUrl('https://cdn.example.com/figural.png'), true);
+  assert.equal(isValidQuestionImageUrl('/assets/figural-01.png'), true);
+  assert.equal(isValidQuestionImageUrl('data:image/webp;base64,UklGRh4AAABXRUJQ'), true);
+  assert.equal(isValidQuestionImageUrl('javascript:alert(1)'), false);
+  assert.equal(sanitizeQuestionImageUrl('  javascript:alert(1) '), '');
+
+  const imported = validateAndNormalizeRow({
+    ID: 'q_figural_01',
+    KATEGORI: 'TIU',
+    SUBKATEGORI: 'Kemampuan Figural',
+    PERTANYAAN: 'Perhatikan gambar pola berikut!',
+    OPSI_A: 'Gambar A',
+    OPSI_B: 'Gambar B',
+    OPSI_C: 'Gambar C',
+    OPSI_D: 'Gambar D',
+    OPSI_E: 'Gambar E',
+    KUNCI: 'B',
+    PEMBAHASAN: 'Rotasi 90 derajat searah jarum jam.',
+    GAMBAR_SOAL: 'https://cdn.example.com/figural-42.png',
+  }, 2);
+  assert.equal(imported.errors.length, 0);
+  assert.equal(imported.imageUrl, 'https://cdn.example.com/figural-42.png');
 });

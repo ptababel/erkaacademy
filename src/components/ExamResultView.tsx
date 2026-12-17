@@ -516,11 +516,27 @@ export function ExamResultView({
                         </div>
                       </div>
 
-                      <p className="mt-3 text-sm text-[#0F172A] leading-relaxed">{q.prompt}</p>
+                      <p className="mt-3 text-sm text-[#0F172A] leading-relaxed whitespace-pre-line">
+                        {q.prompt}
+                      </p>
+
+                      {q.imageUrl && (
+                        <div className="mt-3">
+                          <img
+                            src={q.imageUrl}
+                            alt={`Ilustrasi soal ${number}`}
+                            referrerPolicy="no-referrer"
+                            className="max-h-72 rounded-xl border border-slate-200 object-contain bg-slate-50"
+                          />
+                        </div>
+                      )}
 
                       <div className="mt-4 space-y-2">
                         {(['A', 'B', 'C', 'D', 'E'] as OptionLetter[]).map((opt) => {
                           const text = q[`option${opt}` as keyof QuestionPublic] as string;
+                          const optImg = q[
+                            `option${opt}ImageUrl` as keyof QuestionPublic
+                          ] as string | undefined;
                           const isKey = priv?.correctAnswer === opt;
                           const isUser = selected === opt;
                           const weight =
@@ -531,7 +547,7 @@ export function ExamResultView({
                           return (
                             <div
                               key={opt}
-                              className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+                              className={`p-3 rounded-xl border text-xs flex items-start justify-between gap-3 ${
                                 isKey
                                   ? 'bg-green-50 border-green-300 text-[#0F172A]'
                                   : isUser
@@ -539,9 +555,19 @@ export function ExamResultView({
                                   : 'bg-slate-50 border-slate-200 text-slate-700'
                               }`}
                             >
-                              <span>
-                                <strong>{opt}.</strong> {text}
-                              </span>
+                              <div className="space-y-1.5 min-w-0">
+                                <span>
+                                  <strong>{opt}.</strong> {text}
+                                </span>
+                                {optImg && (
+                                  <img
+                                    src={optImg}
+                                    alt={`Ilustrasi opsi ${opt}`}
+                                    referrerPolicy="no-referrer"
+                                    className="max-h-24 rounded border border-slate-200 object-contain bg-white"
+                                  />
+                                )}
+                              </div>
                               <div className="flex items-center gap-2 shrink-0 font-bold">
                                 {weight !== null && (
                                   <span className="text-slate-600 tabular-nums">Bobot {weight}</span>

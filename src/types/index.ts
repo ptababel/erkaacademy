@@ -97,6 +97,11 @@ export interface QuestionPublic {
   optionC: string;
   optionD: string;
   optionE: string;
+  optionAImageUrl?: string;
+  optionBImageUrl?: string;
+  optionCImageUrl?: string;
+  optionDImageUrl?: string;
+  optionEImageUrl?: string;
   difficulty: DifficultyLevel;
   tags: string[];
   status: 'draft' | 'published' | 'archived';
