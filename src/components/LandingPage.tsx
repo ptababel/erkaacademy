@@ -65,13 +65,13 @@ export function LandingPage({
     const q = query(
       collection(db, 'leaderboards'),
       orderBy('totalScore', 'desc'),
-      limit(30)
+      limit(50)
     );
     const unsub = onSnapshot(
       q,
       (snap) => {
         const list = snap.docs.map((d) => d.data() as LeaderboardEntry);
-        setTopLeaderboard(sortLeaderboardEntries(list).slice(0, 8));
+        setTopLeaderboard(sortLeaderboardEntries(list).slice(0, 10));
       },
       () => {
         setTopLeaderboard([]);
@@ -564,10 +564,10 @@ export function LandingPage({
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
             <div>
               <p className="text-xs font-bold uppercase tracking-wider text-[#2563EB]">
-                Leaderboard Aktual
+                Leaderboard Aktual · 10 Besar
               </p>
               <h2 className="mt-1 text-2xl font-extrabold text-[#0F172A]">
-                Ranking Peserta Try Out SKD
+                10 Besar Ranking Peserta Try Out SKD
               </h2>
             </div>
             <p className="text-xs text-slate-500">

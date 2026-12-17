@@ -127,6 +127,7 @@ export function ParticipantDashboard({
   const [results, setResults] = useState<ExamResult[]>([]);
   const [transactions, setTransactions] = useState<TransactionItem[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [showAllLeaderboard, setShowAllLeaderboard] = useState(false);
   const [lbExamFilter, setLbExamFilter] = useState<string>('ALL');
   const [loadingData, setLoadingData] = useState(true);
 
@@ -1102,54 +1103,81 @@ export function ParticipantDashboard({
             </div>
           )}
 
-          {activeMenu === 'ranking' && (
-            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-              <div className="p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-base font-extrabold text-[#0F172A]">Ranking Nasional</h2>
-                  <p className="text-xs text-slate-500">
-                    Berdasarkan percobaan pertama yang valid (Nilai tertinggi · Durasi tercepat).
-                  </p>
-                </div>
-                <select
-                  value={lbExamFilter}
-                  onChange={(e) => setLbExamFilter(e.target.value)}
-                  className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold bg-white"
-                >
-                  <option value="ALL">Semua Try Out</option>
-                  {exams.map((ex) => (
-                    <option key={ex.id} value={ex.id}>
-                      {ex.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="overflow-x-auto">
-                {filteredLeaderboard.length === 0 ? (
-                  <div className="p-8 text-center text-xs text-slate-500">
-                    Belum ada data ranking untuk filter ini.
+          {activeMenu === 'ranking' && (() => {
+            const displayedLb = showAllLeaderboard
+              ? filteredLeaderboard
+              : filteredLeaderboard.slice(0, 10);
+            const myRankIdx = filteredLeaderboard.findIndex((e) => e.userId === user?.uid);
+            return (
+              <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                <div className="p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-extrabold text-[#0F172A]">
+                      {showAllLeaderboard
+                        ? `Semua Peringkat Peserta (${filteredLeaderboard.length})`
+                        : '10 Besar Ranking Nasional'}
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Berdasarkan percobaan pertama yang valid (Nilai tertinggi · Durasi tercepat).
+                      {myRankIdx >= 0 && (
+                        <span className="ml-1.5 font-bold text-[#2563EB]">
+                          Peringkat Anda: #{myRankIdx + 1} dari {filteredLeaderboard.length}
+                        </span>
+                      )}
+                    </p>
                   </div>
-                ) : (
-                  <table className="w-full text-left text-xs sm:text-sm">
-                    <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600 uppercase">
-                      <tr>
-                        <th className="py-3 px-4">Rank</th>
-                        <th className="py-3 px-4">Nama Tampilan</th>
-                        <th className="py-3 px-4">Try Out</th>
-                        <th className="py-3 px-4 text-right">TWK</th>
-                        <th className="py-3 px-4 text-right">TIU</th>
-                        <th className="py-3 px-4 text-right">TKP</th>
-                        <th className="py-3 px-4 text-right">Total</th>
-                        <th className="py-3 px-4 text-right">Durasi</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {filteredLeaderboard.map((e, i) => (
-                        <tr
-                          key={e.id}
-                          className={e.userId === user?.uid ? 'bg-blue-50/70' : ''}
-                        >
-                          <td className="py-3 px-4 font-bold tabular-nums">#{i + 1}</td>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {filteredLeaderboard.length > 10 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllLeaderboard((v) => !v)}
+                        className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                      >
+                        {showAllLeaderboard
+                          ? 'Lihat 10 Besar Saja'
+                          : `Lihat Semua (${filteredLeaderboard.length})`}
+                      </button>
+                    )}
+                    <select
+                      value={lbExamFilter}
+                      onChange={(e) => setLbExamFilter(e.target.value)}
+                      className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold bg-white"
+                    >
+                      <option value="ALL">Semua Try Out</option>
+                      {exams.map((ex) => (
+                        <option key={ex.id} value={ex.id}>
+                          {ex.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="overflow-x-auto">
+                  {filteredLeaderboard.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-slate-500">
+                      Belum ada data ranking untuk filter ini.
+                    </div>
+                  ) : (
+                    <table className="w-full text-left text-xs sm:text-sm">
+                      <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600 uppercase">
+                        <tr>
+                          <th className="py-3 px-4">Rank</th>
+                          <th className="py-3 px-4">Nama Tampilan</th>
+                          <th className="py-3 px-4">Try Out</th>
+                          <th className="py-3 px-4 text-right">TWK</th>
+                          <th className="py-3 px-4 text-right">TIU</th>
+                          <th className="py-3 px-4 text-right">TKP</th>
+                          <th className="py-3 px-4 text-right">Total</th>
+                          <th className="py-3 px-4 text-right">Durasi</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {displayedLb.map((e, i) => (
+                          <tr
+                            key={e.id}
+                            className={e.userId === user?.uid ? 'bg-blue-50/70' : ''}
+                          >
+                            <td className="py-3 px-4 font-bold tabular-nums">#{i + 1}</td>
                           <td className="py-3 px-4 font-semibold text-[#0F172A]">
                             <div>
                               {e.displayName} {e.userId === user?.uid ? '(Anda)' : ''}
@@ -1177,7 +1205,8 @@ export function ParticipantDashboard({
                 )}
               </div>
             </div>
-          )}
+            );
+          })()}
 
           {activeMenu === 'pembelian' && (
             <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
