@@ -56,7 +56,7 @@ import { db, handleFirestoreError, OperationType, uploadImageAsset } from '../li
 import { useAuth } from '../context/AuthContext';
 import { useToast } from './Toast';
 import { formatRupiah, formatWIB, formatWibDateTimeInput, parseWibDateTimeInput } from '../utils/formatters';
-import { sanitizeQuestionImageUrl, sortLeaderboardEntries } from '../utils/skdScoring';
+import { evaluateSkdAttempt, sanitizeQuestionImageUrl, sortLeaderboardEntries } from '../utils/skdScoring';
 import {
   downloadQuestionTemplateXlsx,
   exportQuestionsToXlsx,
@@ -69,6 +69,7 @@ import type {
   AuditLogItem,
   CategoryCode,
   DifficultyLevel,
+  ExamAttempt,
   ExamConfig,
   ExamResult,
   LeaderboardEntry,
@@ -566,15 +567,34 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
       isFreeDrilling: editingQuestion.isFreeDrilling ?? true,
     };
 
+    const rawWeights: Record<OptionLetter, number> = {
+      A: Number(editingQuestion.privateAnswer?.weightA ?? (correct === 'A' ? 5 : 0)),
+      B: Number(editingQuestion.privateAnswer?.weightB ?? (correct === 'B' ? 5 : 0)),
+      C: Number(editingQuestion.privateAnswer?.weightC ?? (correct === 'C' ? 5 : 0)),
+      D: Number(editingQuestion.privateAnswer?.weightD ?? (correct === 'D' ? 5 : 0)),
+      E: Number(editingQuestion.privateAnswer?.weightE ?? (correct === 'E' ? 5 : 0)),
+    };
+
+    if (cat === 'TKP') {
+      const vals = Object.values(rawWeights);
+      const allEq = vals.every((v) => v === vals[0]);
+      const maxVal = Math.max(...vals);
+      if (allEq || maxVal <= 1) {
+        (['A', 'B', 'C', 'D', 'E'] as OptionLetter[]).forEach((o) => {
+          rawWeights[o] = o === correct ? 5 : 0;
+        });
+      }
+    }
+
     const privDoc: QuestionPrivateAnswer = {
       questionId: qId,
       category: cat,
       correctAnswer: correct,
-      weightA: Number(editingQuestion.privateAnswer?.weightA ?? (correct === 'A' ? 5 : cat === 'TKP' ? 1 : 0)),
-      weightB: Number(editingQuestion.privateAnswer?.weightB ?? (correct === 'B' ? 5 : cat === 'TKP' ? 2 : 0)),
-      weightC: Number(editingQuestion.privateAnswer?.weightC ?? (correct === 'C' ? 5 : cat === 'TKP' ? 3 : 0)),
-      weightD: Number(editingQuestion.privateAnswer?.weightD ?? (correct === 'D' ? 5 : cat === 'TKP' ? 4 : 0)),
-      weightE: Number(editingQuestion.privateAnswer?.weightE ?? (correct === 'E' ? 5 : cat === 'TKP' ? 1 : 0)),
+      weightA: rawWeights.A,
+      weightB: rawWeights.B,
+      weightC: rawWeights.C,
+      weightD: rawWeights.D,
+      weightE: rawWeights.E,
       explanation: (editingQuestion.privateAnswer?.explanation || 'Pembahasan tersedia.').trim(),
       quickTip: editingQuestion.privateAnswer?.quickTip || '',
       reference: editingQuestion.privateAnswer?.reference || '',
@@ -1060,6 +1080,182 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
       const msg = err instanceof Error ? err.message : 'Gagal menyinkronkan ranking.';
       showToast(msg, 'error');
       handleFirestoreError(err, OperationType.WRITE, 'leaderboards');
+    } finally {
+      setSavingRanking(false);
+    }
+  };
+
+  const handleRecalculateResultsFromAttempts = async () => {
+    if (role !== 'SUPER_ADMIN') {
+      showToast('Hanya Super Admin yang dapat melakukan rekalkulasi nilai ujian.', 'warning');
+      return;
+    }
+    setSavingRanking(true);
+    try {
+      const [attSnap, qSnap, pSnap] = await Promise.all([
+        getDocs(collection(db, 'exam_attempts')),
+        getDocs(collection(db, 'questions')),
+        getDocs(collection(db, 'question_answers_private')),
+      ]);
+
+      const attemptMap = new Map<string, ExamAttempt>();
+      attSnap.docs.forEach((d) => {
+        attemptMap.set(d.id, d.data() as ExamAttempt);
+      });
+
+      const qPubMap = new Map<string, QuestionPublic>();
+      qSnap.docs.forEach((d) => {
+        qPubMap.set(d.id, d.data() as QuestionPublic);
+      });
+
+      const privMap: Record<string, QuestionPrivateAnswer> = {};
+      pSnap.docs.forEach((d) => {
+        privMap[d.id] = d.data() as QuestionPrivateAnswer;
+      });
+      questions.forEach((q) => {
+        if (!qPubMap.has(q.id)) qPubMap.set(q.id, q);
+        if (!privMap[q.id] && q.privateAnswer) privMap[q.id] = q.privateAnswer;
+      });
+
+      const examsById = new Map(examsList.map((e) => [e.id, e]));
+      const updatedResults: ExamResult[] = [];
+
+      const batch = writeBatch(db);
+      let updatedCount = 0;
+
+      for (const res of resultsList) {
+        const att = attemptMap.get(res.attemptId);
+        if (!att) {
+          updatedResults.push(res);
+          continue;
+        }
+        const examCfg = examsById.get(res.examId);
+        const qIds =
+          att.questionOrder && att.questionOrder.length > 0
+            ? att.questionOrder
+            : examCfg?.questionIds || [];
+        const attemptQuestions = qIds
+          .map((id) => qPubMap.get(id))
+          .filter(Boolean) as QuestionPublic[];
+
+        if (attemptQuestions.length === 0) {
+          updatedResults.push(res);
+          continue;
+        }
+
+        const summary = evaluateSkdAttempt(attemptQuestions, privMap, att.answers || {}, {
+          passingGradeTwk: res.passingGradeTwk ?? examCfg?.passingGradeTwk ?? 65,
+          passingGradeTiu: res.passingGradeTiu ?? examCfg?.passingGradeTiu ?? 80,
+          passingGradeTkp: res.passingGradeTkp ?? examCfg?.passingGradeTkp ?? 166,
+        });
+
+        const nextRes: ExamResult = {
+          ...res,
+          twkScore: summary.twkScore,
+          tiuScore: summary.tiuScore,
+          tkpScore: summary.tkpScore,
+          totalScore: summary.totalScore,
+          passedPassingGrade: summary.passedPassingGrade,
+          twkCorrect: summary.twkCorrect,
+          twkWrong: summary.twkWrong,
+          tiuCorrect: summary.tiuCorrect,
+          tiuWrong: summary.tiuWrong,
+          unansweredCount: summary.unansweredCount,
+          tkpWeightBreakdown: summary.tkpWeightBreakdown,
+          weakTopics: summary.weakTopics,
+        };
+        updatedResults.push(nextRes);
+
+        if (
+          nextRes.twkScore !== res.twkScore ||
+          nextRes.tiuScore !== res.tiuScore ||
+          nextRes.tkpScore !== res.tkpScore ||
+          nextRes.totalScore !== res.totalScore
+        ) {
+          batch.update(doc(db, 'exam_results', res.id), {
+            twkScore: nextRes.twkScore,
+            tiuScore: nextRes.tiuScore,
+            tkpScore: nextRes.tkpScore,
+            totalScore: nextRes.totalScore,
+            passedPassingGrade: nextRes.passedPassingGrade,
+            twkCorrect: nextRes.twkCorrect,
+            twkWrong: nextRes.twkWrong,
+            tiuCorrect: nextRes.tiuCorrect,
+            tiuWrong: nextRes.tiuWrong,
+            unansweredCount: nextRes.unansweredCount,
+            tkpWeightBreakdown: nextRes.tkpWeightBreakdown,
+            weakTopics: nextRes.weakTopics,
+          });
+          updatedCount += 1;
+        }
+      }
+
+      const bestByPair = new Map<string, ExamResult>();
+      updatedResults.forEach((r) => {
+        const key = `${r.examId}_${r.userId}`;
+        const prev = bestByPair.get(key);
+        if (
+          !prev ||
+          r.totalScore > prev.totalScore ||
+          (r.totalScore === prev.totalScore && r.durationSeconds < prev.durationSeconds)
+        ) {
+          bestByPair.set(key, r);
+        }
+      });
+
+      const existingLbMap = new Map<string, LeaderboardEntry>();
+      leaderboard.forEach((l) => existingLbMap.set(`${l.examId}_${l.userId}`, l));
+
+      let lbSynced = 0;
+      bestByPair.forEach((r, key) => {
+        const cur = existingLbMap.get(key);
+        if (
+          !cur ||
+          cur.tkpScore !== r.tkpScore ||
+          cur.totalScore !== r.totalScore ||
+          cur.twkScore !== r.twkScore ||
+          cur.tiuScore !== r.tiuScore
+        ) {
+          const safeName = (r.userName || 'Peserta SKD').trim().slice(0, 80) || 'Peserta SKD';
+          batch.set(doc(db, 'leaderboards', key), {
+            id: key,
+            examId: r.examId,
+            examTitle: r.examTitle,
+            packageId: r.packageId,
+            userId: r.userId,
+            displayName: safeName,
+            ...(r.targetAgency ? { targetAgency: r.targetAgency } : {}),
+            twkScore: r.twkScore,
+            tiuScore: r.tiuScore,
+            tkpScore: r.tkpScore,
+            totalScore: r.totalScore,
+            durationSeconds: r.durationSeconds,
+            completedAt: r.completedAt || serverTimestamp(),
+            createdAt: serverTimestamp(),
+          });
+          lbSynced += 1;
+        }
+      });
+
+      if (updatedCount === 0 && lbSynced === 0) {
+        showToast('Semua skor TKP dan ranking peserta sudah sesuai.', 'info');
+      } else {
+        await batch.commit();
+        await writeAudit(
+          'RECALCULATE_SCORES',
+          'exam_results',
+          'bulk',
+          `Merekalkulasi ulang ${updatedCount} hasil ujian dan ${lbSynced} ranking peserta`
+        );
+        showToast(
+          `Rekalkulasi selesai! ${updatedCount} hasil ujian & ${lbSynced} ranking diperbarui.`,
+          'success'
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal merekalkulasi nilai ujian.';
+      showToast(msg, 'error');
+      handleFirestoreError(err, OperationType.WRITE, 'exam_results');
     } finally {
       setSavingRanking(false);
     }
@@ -2130,6 +2326,16 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  {role === 'SUPER_ADMIN' && (
+                    <button
+                      type="button"
+                      disabled={savingRanking}
+                      onClick={handleRecalculateResultsFromAttempts}
+                      className="px-3 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-bold disabled:opacity-50"
+                    >
+                      {savingRanking ? 'Memproses...' : 'Rekalkulasi Skor TKP (×5)'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={savingRanking}
@@ -2749,19 +2955,43 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                 <label className="block font-bold mb-1">Kunci Jawaban</label>
                 <select
                   value={editingQuestion.privateAnswer?.correctAnswer || 'A'}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const nextKey = e.target.value as OptionLetter;
+                    const prevPriv = editingQuestion.privateAnswer || {
+                      questionId: editingQuestion.id || '',
+                      category: (editingQuestion.category || 'TWK') as CategoryCode,
+                      correctAnswer: 'A' as OptionLetter,
+                      explanation: '',
+                    };
+                    const prevKey = prevPriv.correctAnswer;
+                    const nextPriv: QuestionPrivateAnswer = {
+                      ...prevPriv,
+                      correctAnswer: nextKey,
+                    };
+                    if ((editingQuestion.category || 'TWK') === 'TKP') {
+                      const prevKeyWeightKey = `weight${prevKey}` as
+                        | 'weightA'
+                        | 'weightB'
+                        | 'weightC'
+                        | 'weightD'
+                        | 'weightE';
+                      const nextKeyWeightKey = `weight${nextKey}` as
+                        | 'weightA'
+                        | 'weightB'
+                        | 'weightC'
+                        | 'weightD'
+                        | 'weightE';
+                      const oldNextWeight = prevPriv[nextKeyWeightKey] ?? 0;
+                      nextPriv[nextKeyWeightKey] = 5;
+                      if (prevKey !== nextKey && (prevPriv[prevKeyWeightKey] ?? 0) === 5) {
+                        nextPriv[prevKeyWeightKey] = oldNextWeight === 5 ? 0 : oldNextWeight;
+                      }
+                    }
                     setEditingQuestion({
                       ...editingQuestion,
-                      privateAnswer: {
-                        ...(editingQuestion.privateAnswer || {
-                          questionId: editingQuestion.id || '',
-                          category: (editingQuestion.category || 'TWK') as CategoryCode,
-                          explanation: '',
-                        }),
-                        correctAnswer: e.target.value as OptionLetter,
-                      },
-                    })
-                  }
+                      privateAnswer: nextPriv,
+                    });
+                  }}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-300"
                 >
                   {(['A', 'B', 'C', 'D', 'E'] as OptionLetter[]).map((o) => (
@@ -3027,8 +3257,80 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
             </div>
 
             {editingQuestion.category === 'TKP' && (
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                <div className="font-bold text-[#0F172A] mb-2">Bobot Nilai TKP per Opsi (1–5)</div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold text-[#0F172A]">Bobot Nilai TKP per Opsi (0–5)</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const key = editingQuestion.privateAnswer?.correctAnswer || 'A';
+                        setEditingQuestion({
+                          ...editingQuestion,
+                          privateAnswer: {
+                            ...(editingQuestion.privateAnswer || {
+                              questionId: editingQuestion.id || '',
+                              category: 'TKP',
+                              correctAnswer: key,
+                              explanation: '',
+                            }),
+                            weightA: key === 'A' ? 5 : 0,
+                            weightB: key === 'B' ? 5 : 0,
+                            weightC: key === 'C' ? 5 : 0,
+                            weightD: key === 'D' ? 5 : 0,
+                            weightE: key === 'E' ? 5 : 0,
+                          },
+                        });
+                      }}
+                      className="px-2 py-1 rounded-lg bg-blue-50 text-[#2563EB] hover:bg-blue-100 text-[11px] font-bold"
+                    >
+                      Benar = 5, Salah = 0
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const key = editingQuestion.privateAnswer?.correctAnswer || 'A';
+                        const others = (['A', 'B', 'C', 'D', 'E'] as OptionLetter[]).filter(
+                          (o) => o !== key
+                        );
+                        const weights: Record<OptionLetter, number> = {
+                          A: 1,
+                          B: 2,
+                          C: 3,
+                          D: 4,
+                          E: 1,
+                        };
+                        weights[key] = 5;
+                        const desc = [4, 3, 2, 1];
+                        others.forEach((o, i) => {
+                          weights[o] = desc[i] ?? 1;
+                        });
+                        setEditingQuestion({
+                          ...editingQuestion,
+                          privateAnswer: {
+                            ...(editingQuestion.privateAnswer || {
+                              questionId: editingQuestion.id || '',
+                              category: 'TKP',
+                              correctAnswer: key,
+                              explanation: '',
+                            }),
+                            weightA: weights.A,
+                            weightB: weights.B,
+                            weightC: weights.C,
+                            weightD: weights.D,
+                            weightE: weights.E,
+                          },
+                        });
+                      }}
+                      className="px-2 py-1 rounded-lg bg-slate-200 text-slate-700 hover:bg-slate-300 text-[11px] font-bold"
+                    >
+                      Skala BKN (5–4–3–2–1)
+                    </button>
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Jika jawaban benar sesuai kunci tanpa skala berbeda, nilai otomatis dihitung <strong>5 poin</strong> per soal benar.
+                </p>
                 <div className="grid grid-cols-5 gap-2">
                   {(['A', 'B', 'C', 'D', 'E'] as OptionLetter[]).map((opt) => {
                     const weightKey = `weight${opt}` as
@@ -3038,13 +3340,13 @@ export function AdminDashboard({ onBackParticipant, onGoHome }: AdminDashboardPr
                       | 'weightD'
                       | 'weightE';
                     const fallbackW =
-                      (editingQuestion.privateAnswer?.correctAnswer || 'A') === opt ? 5 : 1;
+                      (editingQuestion.privateAnswer?.correctAnswer || 'A') === opt ? 5 : 0;
                     return (
                       <div key={opt}>
                         <label className="block text-[11px] font-bold mb-0.5">Bobot {opt}</label>
                         <input
                           type="number"
-                          min={1}
+                          min={0}
                           max={5}
                           value={editingQuestion.privateAnswer?.[weightKey] ?? fallbackW}
                           onChange={(e) =>

@@ -26,7 +26,7 @@ import {
 import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { formatDurationID, formatWIB } from '../utils/formatters';
-import { sortLeaderboardEntries } from '../utils/skdScoring';
+import { getTkpWeight, sortLeaderboardEntries } from '../utils/skdScoring';
 import { SEED_QUESTIONS_110 } from '../data/seedData';
 import type {
   ExamResult,
@@ -540,9 +540,7 @@ export function ExamResultView({
                           const isKey = priv?.correctAnswer === opt;
                           const isUser = selected === opt;
                           const weight =
-                            q.category === 'TKP' && priv
-                              ? (priv[`weight${opt}` as keyof QuestionPrivateAnswer] as number)
-                              : null;
+                            q.category === 'TKP' && priv ? getTkpWeight(priv, opt) : null;
 
                           return (
                             <div

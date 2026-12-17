@@ -53,7 +53,11 @@ export function validateAndNormalizeRow(raw: Record<string, unknown>, rowIndex: 
   const errors: string[] = [];
   const str = (k: string) => String(raw[k] ?? '').trim();
   const num = (k: string, def = 0) => {
-    const val = Number(raw[k]);
+    const rawVal = raw[k];
+    if (rawVal === undefined || rawVal === null || String(rawVal).trim() === '') {
+      return def;
+    }
+    const val = Number(rawVal);
     return Number.isFinite(val) ? val : def;
   };
 
@@ -89,16 +93,26 @@ export function validateAndNormalizeRow(raw: Record<string, unknown>, rowIndex: 
     errors.push(`KUNCI tidak valid ("${rawKey}", harus A-E)`);
   }
 
-  const weightA = num('BOBOT_A', category === 'TKP' ? 1 : (correctAnswer === 'A' ? 5 : 0));
-  const weightB = num('BOBOT_B', category === 'TKP' ? 1 : (correctAnswer === 'B' ? 5 : 0));
-  const weightC = num('BOBOT_C', category === 'TKP' ? 1 : (correctAnswer === 'C' ? 5 : 0));
-  const weightD = num('BOBOT_D', category === 'TKP' ? 1 : (correctAnswer === 'D' ? 5 : 0));
-  const weightE = num('BOBOT_E', category === 'TKP' ? 1 : (correctAnswer === 'E' ? 5 : 0));
+  let weightA = num('BOBOT_A', correctAnswer === 'A' ? 5 : 0);
+  let weightB = num('BOBOT_B', correctAnswer === 'B' ? 5 : 0);
+  let weightC = num('BOBOT_C', correctAnswer === 'C' ? 5 : 0);
+  let weightD = num('BOBOT_D', correctAnswer === 'D' ? 5 : 0);
+  let weightE = num('BOBOT_E', correctAnswer === 'E' ? 5 : 0);
 
   if (category === 'TKP') {
     const weights = [weightA, weightB, weightC, weightD, weightE];
-    if (weights.some((w) => w < 1 || w > 5)) {
-      errors.push('Bobot TKP harus bernilai 1 sampai 5 untuk setiap opsi');
+    if (weights.some((w) => w < 0 || w > 5)) {
+      errors.push('Bobot TKP harus bernilai 0 sampai 5 untuk setiap opsi');
+    } else {
+      const allEqual = weights.every((w) => w === weights[0]);
+      const maxW = Math.max(...weights);
+      if (allEqual || maxW <= 1) {
+        weightA = correctAnswer === 'A' ? 5 : 0;
+        weightB = correctAnswer === 'B' ? 5 : 0;
+        weightC = correctAnswer === 'C' ? 5 : 0;
+        weightD = correctAnswer === 'D' ? 5 : 0;
+        weightE = correctAnswer === 'E' ? 5 : 0;
+      }
     }
   }
 

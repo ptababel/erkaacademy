@@ -8,6 +8,7 @@ import {
   computeRemainingSeconds,
   evaluateSkdAttempt,
   getExamAccessWindowState,
+  getTkpWeight,
   isAttemptExpired,
   isValidQuestionImageUrl,
   isValidTargetAgency,
@@ -148,7 +149,7 @@ test('xlsx row validator catches missing fields and invalid TKP weights', () => 
     PERTANYAAN: 'Contoh pertanyaan valid panjangnya',
     OPSI_A: 'A', OPSI_B: 'B', OPSI_C: 'C', OPSI_D: 'D', OPSI_E: 'E',
     KUNCI: 'Z',
-    BOBOT_A: 0, BOBOT_B: 2, BOBOT_C: 3, BOBOT_D: 4, BOBOT_E: 5,
+    BOBOT_A: 6, BOBOT_B: 2, BOBOT_C: 3, BOBOT_D: 4, BOBOT_E: 5,
     PEMBAHASAN: '',
   }, 2);
   assert.equal(invalid.errors.length >= 3, true);
@@ -218,4 +219,72 @@ test('question image URL sanitizer accepts safe URLs, local paths, and base64 da
   }, 2);
   assert.equal(imported.errors.length, 0);
   assert.equal(imported.imageUrl, 'https://cdn.example.com/figural-42.png');
+});
+
+test('TKP scoring multiplies correct answer by 5 when weights are flat or 0/1-scaled while keeping BKN 1-5 weights intact', () => {
+  const flatTkp: QuestionPrivateAnswer = {
+    questionId: 'tkp_flat',
+    category: 'TKP',
+    correctAnswer: 'B',
+    weightA: 1,
+    weightB: 1,
+    weightC: 1,
+    weightD: 1,
+    weightE: 1,
+    explanation: 'Opsi B paling tepat',
+  };
+  assert.equal(getTkpWeight(flatTkp, 'B'), 5);
+  assert.equal(getTkpWeight(flatTkp, 'A'), 0);
+  assert.equal(getTkpWeight(flatTkp, ''), 0);
+
+  const binaryOneZero: QuestionPrivateAnswer = {
+    questionId: 'tkp_bin',
+    category: 'TKP',
+    correctAnswer: 'D',
+    weightA: 0,
+    weightB: 0,
+    weightC: 0,
+    weightD: 1,
+    weightE: 0,
+    explanation: 'Opsi D paling tepat',
+  };
+  assert.equal(getTkpWeight(binaryOneZero, 'D'), 5);
+  assert.equal(getTkpWeight(binaryOneZero, 'C'), 0);
+
+  const bknScale: QuestionPrivateAnswer = {
+    questionId: 'tkp_bkn',
+    category: 'TKP',
+    correctAnswer: 'C',
+    weightA: 2,
+    weightB: 3,
+    weightC: 5,
+    weightD: 4,
+    weightE: 1,
+    explanation: 'Skala 1-5',
+  };
+  assert.equal(getTkpWeight(bknScale, 'C'), 5);
+  assert.equal(getTkpWeight(bknScale, 'D'), 4);
+  assert.equal(getTkpWeight(bknScale, 'E'), 1);
+
+  const tkpBlankExcel = validateAndNormalizeRow({
+    ID: 'tkp_excel_1',
+    KATEGORI: 'TKP',
+    SUBKATEGORI: 'Pelayanan Publik',
+    PERTANYAAN: 'Contoh soal TKP dari Excel tanpa bobot',
+    OPSI_A: 'Opsi A',
+    OPSI_B: 'Opsi B',
+    OPSI_C: 'Opsi C',
+    OPSI_D: 'Opsi D',
+    OPSI_E: 'Opsi E',
+    KUNCI: 'E',
+    BOBOT_A: '',
+    BOBOT_B: '',
+    BOBOT_C: '',
+    BOBOT_D: '',
+    BOBOT_E: '',
+    PEMBAHASAN: 'Pembahasan lengkap',
+  }, 3);
+  assert.equal(tkpBlankExcel.errors.length, 0);
+  assert.equal(tkpBlankExcel.weightE, 5);
+  assert.equal(tkpBlankExcel.weightA, 0);
 });

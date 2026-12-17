@@ -138,14 +138,32 @@ export function isAttemptExpired(deadlineAtMs: number, serverNowMs: number, grac
 
 export function getTkpWeight(answerPriv: QuestionPrivateAnswer | undefined, option: OptionLetter | ''): number {
   if (!answerPriv || !option) return 0;
-  switch (option) {
-    case 'A': return answerPriv.weightA ?? (answerPriv.correctAnswer === 'A' ? 5 : 1);
-    case 'B': return answerPriv.weightB ?? (answerPriv.correctAnswer === 'B' ? 5 : 1);
-    case 'C': return answerPriv.weightC ?? (answerPriv.correctAnswer === 'C' ? 5 : 1);
-    case 'D': return answerPriv.weightD ?? (answerPriv.correctAnswer === 'D' ? 5 : 1);
-    case 'E': return answerPriv.weightE ?? (answerPriv.correctAnswer === 'E' ? 5 : 1);
-    default: return 0;
+
+  const weightsMap: Record<OptionLetter, number | undefined> = {
+    A: answerPriv.weightA,
+    B: answerPriv.weightB,
+    C: answerPriv.weightC,
+    D: answerPriv.weightD,
+    E: answerPriv.weightE,
+  };
+
+  const definedWeights = (Object.values(weightsMap) as (number | undefined)[]).filter(
+    (v): v is number => typeof v === 'number' && Number.isFinite(v)
+  );
+
+  const allEqual =
+    definedWeights.length > 0 && definedWeights.every((v) => v === definedWeights[0]);
+  const maxDefined = definedWeights.length > 0 ? Math.max(...definedWeights) : 0;
+
+  if (definedWeights.length < 5 || allEqual || maxDefined <= 1) {
+    return option === answerPriv.correctAnswer ? 5 : 0;
   }
+
+  const raw = weightsMap[option];
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return raw;
+  }
+  return option === answerPriv.correctAnswer ? 5 : 0;
 }
 
 export function evaluateSkdAttempt(
