@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  CPNS_AGENCY_OPTIONS,
   TRYOUT_AKBAR_END_MS,
   TRYOUT_AKBAR_START_MS,
   calculateVoucherDiscount,
@@ -187,5 +188,7 @@ test('CPNS target agency validation requires non-empty institution >= 3 characte
   assert.equal(isValidTargetAgency(''), false);
   assert.equal(isValidTargetAgency('  ab  '), false);
   assert.equal(isValidTargetAgency('Kementerian Keuangan'), true);
+  assert.equal(CPNS_AGENCY_OPTIONS.includes('Kementerian Kehutanan'), true);
+  assert.equal(isValidTargetAgency('Kementerian Kehutanan'), true);
   assert.equal(normalizeTargetAgency('   Kejaksaan   Agung   RI  '), 'Kejaksaan Agung RI');
 });

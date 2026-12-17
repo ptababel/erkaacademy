@@ -41,6 +41,7 @@ export const CPNS_AGENCY_OPTIONS: string[] = [
   'Kementerian Pendidikan Tinggi, Sains, dan Teknologi',
   'Kementerian Dalam Negeri',
   'Kementerian Perhubungan',
+  'Kementerian Kehutanan',
   'Kementerian Komunikasi dan Digital',
   'Badan Kepegawaian Negara (BKN)',
   'Badan Pemeriksa Keuangan (BPK)',
