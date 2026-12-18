@@ -18,6 +18,11 @@ import {
   sortLeaderboardEntries,
 } from './skdScoring';
 import { validateAndNormalizeRow } from './xlsxParser';
+import {
+  formatScheduleRangeWIB,
+  formatShortWIB,
+  syncAkbarScheduleDescription,
+} from './formatters';
 import type { LeaderboardEntry, QuestionPrivateAnswer, QuestionPublic } from '../types';
 
 test('evaluateSkdAttempt scores TWK (5/0), TIU (5/0), TKP (1..5/0) and passing grade accurately', () => {
@@ -287,4 +292,28 @@ test('TKP scoring multiplies correct answer by 5 when weights are flat or 0/1-sc
   assert.equal(tkpBlankExcel.errors.length, 0);
   assert.equal(tkpBlankExcel.weightE, 5);
   assert.equal(tkpBlankExcel.weightA, 0);
+});
+
+test('dynamic WIB schedule formatters reflect updated 19 Dec 2026 schedule and replace stale 17 Dec text', () => {
+  const dec19Start = Date.parse('2026-12-19T08:00:00+07:00');
+  const dec19End = Date.parse('2026-12-19T20:00:00+07:00');
+  const dec21End = Date.parse('2026-12-21T00:00:00+07:00');
+
+  assert.equal(formatShortWIB(dec19Start), '19 Des 08.00 WIB');
+  assert.equal(
+    formatScheduleRangeWIB(dec19Start, dec19End),
+    '19 Desember 2026 · 08.00 – 20.00 WIB'
+  );
+  assert.equal(
+    formatScheduleRangeWIB(dec19Start, dec21End),
+    '19 Desember 2026, 08.00 WIB – 21 Desember 2026, 00.00 WIB'
+  );
+  assert.equal(
+    syncAkbarScheduleDescription(
+      'Simulasi SKD CPNS serentak nasional se-Indonesia. Dibuka khusus pada 17 Desember 2026 pukul 08.00 - 20.00 WIB dengan wajib mengisi instansi tujuan CPNS sebelum mulai.',
+      dec19Start,
+      dec21End
+    ),
+    'Simulasi SKD CPNS serentak nasional se-Indonesia. Dibuka khusus pada 19 Desember 2026, 08.00 WIB – 21 Desember 2026, 00.00 WIB dengan wajib mengisi instansi tujuan CPNS sebelum mulai.'
+  );
 });

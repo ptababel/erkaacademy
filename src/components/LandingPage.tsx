@@ -22,7 +22,14 @@ import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestor
 import { db } from '../lib/firebase';
 import { useAuth } from '../context/AuthContext';
 import { DEFAULT_EXAMS, DEFAULT_FAQ } from '../data/seedData';
-import { formatCountdownLongID, formatDurationID, formatWIB } from '../utils/formatters';
+import {
+  formatCountdownLongID,
+  formatDurationID,
+  formatScheduleRangeWIB,
+  formatShortWIB,
+  formatWIB,
+  syncAkbarScheduleDescription,
+} from '../utils/formatters';
 import { getExamAccessWindowState, sortLeaderboardEntries } from '../utils/skdScoring';
 import { PricingCatalog } from './PricingCatalog';
 import type { LeaderboardEntry, PackageItem } from '../types';
@@ -363,17 +370,24 @@ export function LandingPage({
                   {akbarExam.title}
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-200 leading-relaxed max-w-2xl">
-                  {akbarExam.description}
+                  {syncAkbarScheduleDescription(
+                    akbarExam.description,
+                    akbarWindow.startAtMs,
+                    akbarWindow.endAtMs
+                  )}
                 </p>
                 <div className="pt-1 flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-200">
                   <span className="inline-flex items-center gap-1.5">
                     <CalendarClock className="w-4 h-4 text-teal-300 shrink-0" />
-                    <strong>Jadwal:</strong> 17 Desember 2026 · 08.00 – 20.00 WIB
+                    <strong>Jadwal:</strong>{' '}
+                    {formatScheduleRangeWIB(akbarWindow.startAtMs, akbarWindow.endAtMs)}
                   </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <Building2 className="w-4 h-4 text-blue-300 shrink-0" />
-                    <strong>Syarat Mulai:</strong> Wajib isi instansi CPNS tujuan
-                  </span>
+                  {akbarExam.requireTargetAgency && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Building2 className="w-4 h-4 text-blue-300 shrink-0" />
+                      <strong>Syarat Mulai:</strong> Wajib isi instansi CPNS tujuan
+                    </span>
+                  )}
                   <span className="inline-flex items-center gap-1.5">
                     <Clock className="w-4 h-4 text-amber-300 shrink-0" />
                     <strong>{akbarExam.totalQuestions} Soal</strong> · {akbarExam.durationMinutes} Menit
@@ -403,7 +417,9 @@ export function LandingPage({
                       className="w-full py-3 px-4 rounded-xl bg-slate-700/70 text-slate-300 text-xs font-bold inline-flex items-center justify-center gap-2 cursor-not-allowed border border-slate-600"
                     >
                       <Lock className="w-4 h-4" />
-                      Belum Bisa Diakses (17 Des 08.00 WIB)
+                      {akbarWindow.startAtMs
+                        ? `Belum Bisa Diakses (${formatShortWIB(akbarWindow.startAtMs)})`
+                        : 'Belum Bisa Diakses'}
                     </button>
                   </>
                 ) : akbarWindow.status === 'open' ? (
