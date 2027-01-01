@@ -335,6 +335,62 @@ export function sortLeaderboardEntries(entries: LeaderboardEntry[]): Leaderboard
   });
 }
 
+export interface RankedLeaderboardRow {
+  entry: LeaderboardEntry;
+  rank: number;
+}
+
+export function buildRankedLeaderboardPage(
+  entries: LeaderboardEntry[],
+  options: {
+    examFilter?: string;
+    searchQuery?: string;
+    page?: number;
+    pageSize?: number;
+  } = {}
+): {
+  totalBeforeSearch: number;
+  totalFiltered: number;
+  totalPages: number;
+  currentPage: number;
+  pageSize: number;
+  rows: RankedLeaderboardRow[];
+} {
+  const examFilter = options.examFilter || 'ALL';
+  const search = (options.searchQuery || '').trim().toLowerCase();
+  const pageSize = Math.max(1, options.pageSize ?? 10);
+
+  const byExam =
+    examFilter === 'ALL' ? entries : entries.filter((e) => e.examId === examFilter);
+  const ranked: RankedLeaderboardRow[] = sortLeaderboardEntries(byExam).map((entry, idx) => ({
+    entry,
+    rank: idx + 1,
+  }));
+
+  const matched = search
+    ? ranked.filter(
+        ({ entry }) =>
+          entry.displayName.toLowerCase().includes(search) ||
+          (entry.targetAgency || '').toLowerCase().includes(search) ||
+          (entry.examTitle || '').toLowerCase().includes(search)
+      )
+    : ranked;
+
+  const totalFiltered = matched.length;
+  const totalPages = Math.max(1, Math.ceil(totalFiltered / pageSize));
+  const currentPage = Math.min(totalPages, Math.max(1, Math.floor(options.page ?? 1)));
+  const start = (currentPage - 1) * pageSize;
+
+  return {
+    totalBeforeSearch: ranked.length,
+    totalFiltered,
+    totalPages,
+    currentPage,
+    pageSize,
+    rows: matched.slice(start, start + pageSize),
+  };
+}
+
 export function shouldUpdateLeaderboard(
   existing: Pick<LeaderboardEntry, 'totalScore' | 'durationSeconds'> | null | undefined,
   candidate: Pick<LeaderboardEntry, 'totalScore' | 'durationSeconds'>

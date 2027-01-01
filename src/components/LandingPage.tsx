@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Award,
   BarChart3,
@@ -7,12 +7,15 @@ import {
   CalendarClock,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   FileCheck2,
   Lock,
   Menu,
   MessageCircle,
   Play,
+  Search,
   ShieldAlert,
   Sparkles,
   Trophy,
@@ -31,6 +34,7 @@ import {
   syncAkbarScheduleDescription,
 } from '../utils/formatters';
 import {
+  buildRankedLeaderboardPage,
   getExamAccessWindowState,
   pickFeaturedAkbarExam,
   sortLeaderboardEntries,
@@ -61,7 +65,10 @@ export function LandingPage({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [legalModal, setLegalModal] = useState<'privacy' | 'terms' | null>(null);
-  const [topLeaderboard, setTopLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [allLeaderboard, setAllLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [lbExamFilter, setLbExamFilter] = useState<string>('ALL');
+  const [lbSearch, setLbSearch] = useState<string>('');
+  const [lbPage, setLbPage] = useState<number>(1);
   const [nowMs, setNowMs] = useState<number>(() => Date.now() + serverOffsetMs);
 
   useEffect(() => {
@@ -76,20 +83,44 @@ export function LandingPage({
     const q = query(
       collection(db, 'leaderboards'),
       orderBy('totalScore', 'desc'),
-      limit(50)
+      limit(250)
     );
     const unsub = onSnapshot(
       q,
       (snap) => {
         const list = snap.docs.map((d) => d.data() as LeaderboardEntry);
-        setTopLeaderboard(sortLeaderboardEntries(list).slice(0, 10));
+        setAllLeaderboard(sortLeaderboardEntries(list));
       },
       () => {
-        setTopLeaderboard([]);
+        setAllLeaderboard([]);
       }
     );
     return () => unsub();
   }, []);
+
+  const leaderboardPage = useMemo(
+    () =>
+      buildRankedLeaderboardPage(allLeaderboard, {
+        examFilter: lbExamFilter,
+        searchQuery: lbSearch,
+        page: lbPage,
+        pageSize: 10,
+      }),
+    [allLeaderboard, lbExamFilter, lbSearch, lbPage]
+  );
+
+  const uniqueLeaderboardExams = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const ex of exams) {
+      map.set(ex.id, ex.title);
+    }
+    for (const entry of allLeaderboard) {
+      if (entry.examId && !map.has(entry.examId)) {
+        map.set(entry.examId, entry.examTitle || entry.examId);
+      }
+    }
+    return Array.from(map.entries()).map(([id, title]) => ({ id, title }));
+  }, [allLeaderboard, exams]);
 
   const ownedPackageIds = entitlements.map((e) => e.packageId);
 
@@ -581,65 +612,144 @@ export function LandingPage({
       {/* Ranking Peserta Nasional (Live Firestore data without PII) */}
       <section id="ranking" className="bg-white border-y border-slate-200 py-14">
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-6">
             <div>
               <p className="text-xs font-bold uppercase tracking-wider text-[#2563EB]">
-                Leaderboard Aktual · 10 Besar
+                Leaderboard Aktual · Semua Peserta
               </p>
               <h2 className="mt-1 text-2xl font-extrabold text-[#0F172A]">
-                10 Besar Ranking Peserta Try Out SKD
+                Ranking Peserta Try Out SKD
               </h2>
+              <p className="mt-1 text-xs text-slate-500">
+                {leaderboardPage.totalBeforeSearch > 0
+                  ? `Menampilkan 10 per halaman dari total ${leaderboardPage.totalBeforeSearch} entri ranking peserta (percobaan pertama yang valid tanpa data pribadi).`
+                  : 'Peringkat dihitung dari percobaan pertama yang valid tanpa menampilkan data pribadi.'}
+              </p>
             </div>
-            <p className="text-xs text-slate-500">
-              Peringkat dihitung dari percobaan pertama yang valid tanpa menampilkan data pribadi.
-            </p>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={lbSearch}
+                  onChange={(e) => {
+                    setLbSearch(e.target.value);
+                    setLbPage(1);
+                  }}
+                  placeholder="Cari nama atau instansi..."
+                  aria-label="Cari peserta di leaderboard"
+                  className="w-full sm:w-56 pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-xs text-[#0F172A] bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30 focus:border-[#2563EB]"
+                />
+              </div>
+              <select
+                value={lbExamFilter}
+                onChange={(e) => {
+                  setLbExamFilter(e.target.value);
+                  setLbPage(1);
+                }}
+                aria-label="Filter Try Out leaderboard"
+                className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-[#0F172A] bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30 focus:border-[#2563EB]"
+              >
+                <option value="ALL">Semua Try Out ({allLeaderboard.length})</option>
+                {uniqueLeaderboardExams.map((ex) => (
+                  <option key={ex.id} value={ex.id}>
+                    {ex.title}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
-            {topLeaderboard.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500">
-                Belum ada peserta yang menyelesaikan simulasi try out. Jadilah peserta pertama yang mencatat skor pada papan peringkat!
-              </div>
-            ) : (
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600 uppercase">
-                  <tr>
-                    <th className="py-3 px-4">Peringkat</th>
-                    <th className="py-3 px-4">Nama Peserta</th>
-                    <th className="py-3 px-4">Try Out</th>
-                    <th className="py-3 px-4 text-right">TWK</th>
-                    <th className="py-3 px-4 text-right">TIU</th>
-                    <th className="py-3 px-4 text-right">TKP</th>
-                    <th className="py-3 px-4 text-right">Total</th>
-                    <th className="py-3 px-4 text-right">Durasi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {topLeaderboard.map((entry, idx) => (
-                    <tr key={entry.id} className="hover:bg-slate-50/70">
-                      <td className="py-3 px-4 font-bold tabular-nums text-[#0F172A]">#{idx + 1}</td>
-                      <td className="py-3 px-4 font-semibold text-[#0F172A]">
-                        <div>{entry.displayName}</div>
-                        {entry.targetAgency && (
-                          <div className="text-[11px] font-normal text-slate-500">
-                            {entry.targetAgency}
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-xs text-slate-600">{entry.examTitle}</td>
-                      <td className="py-3 px-4 text-right tabular-nums">{entry.twkScore}</td>
-                      <td className="py-3 px-4 text-right tabular-nums">{entry.tiuScore}</td>
-                      <td className="py-3 px-4 text-right tabular-nums">{entry.tkpScore}</td>
-                      <td className="py-3 px-4 text-right font-extrabold text-[#2563EB] tabular-nums">
-                        {entry.totalScore}
-                      </td>
-                      <td className="py-3 px-4 text-right text-xs text-slate-500 tabular-nums">
-                        {formatDurationID(entry.durationSeconds)}
-                      </td>
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+            <div className="overflow-x-auto">
+              {allLeaderboard.length === 0 ? (
+                <div className="p-8 text-center text-sm text-slate-500">
+                  Belum ada peserta yang menyelesaikan simulasi try out. Jadilah peserta pertama yang mencatat skor pada papan peringkat!
+                </div>
+              ) : leaderboardPage.rows.length === 0 ? (
+                <div className="p-8 text-center text-sm text-slate-500">
+                  Tidak ada peserta yang cocok dengan filter atau pencarian tersebut.
+                </div>
+              ) : (
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600 uppercase">
+                    <tr>
+                      <th className="py-3 px-4">Peringkat</th>
+                      <th className="py-3 px-4">Nama Peserta</th>
+                      <th className="py-3 px-4">Try Out</th>
+                      <th className="py-3 px-4 text-right">TWK</th>
+                      <th className="py-3 px-4 text-right">TIU</th>
+                      <th className="py-3 px-4 text-right">TKP</th>
+                      <th className="py-3 px-4 text-right">Total</th>
+                      <th className="py-3 px-4 text-right">Durasi</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {leaderboardPage.rows.map(({ entry, rank }) => (
+                      <tr key={entry.id} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-4 font-bold tabular-nums text-[#0F172A]">#{rank}</td>
+                        <td className="py-3 px-4 font-semibold text-[#0F172A]">
+                          <div>{entry.displayName}</div>
+                          {entry.targetAgency && (
+                            <div className="text-[11px] font-normal text-slate-500">
+                              {entry.targetAgency}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-600">{entry.examTitle}</td>
+                        <td className="py-3 px-4 text-right tabular-nums">{entry.twkScore}</td>
+                        <td className="py-3 px-4 text-right tabular-nums">{entry.tiuScore}</td>
+                        <td className="py-3 px-4 text-right tabular-nums">{entry.tkpScore}</td>
+                        <td className="py-3 px-4 text-right font-extrabold text-[#2563EB] tabular-nums">
+                          {entry.totalScore}
+                        </td>
+                        <td className="py-3 px-4 text-right text-xs text-slate-500 tabular-nums">
+                          {formatDurationID(entry.durationSeconds)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            {leaderboardPage.totalFiltered > 0 && (
+              <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-600">
+                <div data-testid="leaderboard-summary" className="tabular-nums">
+                  Menampilkan{' '}
+                  <strong>
+                    {(leaderboardPage.currentPage - 1) * leaderboardPage.pageSize + 1}–
+                    {(leaderboardPage.currentPage - 1) * leaderboardPage.pageSize +
+                      leaderboardPage.rows.length}
+                  </strong>{' '}
+                  dari <strong>{leaderboardPage.totalFiltered}</strong> peserta
+                  {leaderboardPage.totalPages > 1 &&
+                    ` · Halaman ${leaderboardPage.currentPage} dari ${leaderboardPage.totalPages}`}
+                </div>
+                {leaderboardPage.totalPages > 1 && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={leaderboardPage.currentPage <= 1}
+                      onClick={() => setLbPage((p) => Math.max(1, p - 1))}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-bold hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                      Sebelumnya
+                    </button>
+                    <button
+                      type="button"
+                      disabled={leaderboardPage.currentPage >= leaderboardPage.totalPages}
+                      onClick={() => setLbPage((p) => Math.min(leaderboardPage.totalPages, p + 1))}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-bold hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1"
+                    >
+                      Berikutnya
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
           </div>
         </div>

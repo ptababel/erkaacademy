@@ -6,6 +6,8 @@ import {
   Building2,
   CalendarClock,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   CreditCard,
   FileText,
   HelpCircle,
@@ -19,6 +21,7 @@ import {
   Package,
   Play,
   RefreshCw,
+  Search,
   Shield,
   ShoppingBag,
   Trophy,
@@ -56,6 +59,7 @@ import {
   syncAkbarScheduleDescription,
 } from '../utils/formatters';
 import {
+  buildRankedLeaderboardPage,
   CPNS_AGENCY_OPTIONS,
   getExamAccessWindowState,
   normalizeTargetAgency,
@@ -134,8 +138,9 @@ export function ParticipantDashboard({
   const [results, setResults] = useState<ExamResult[]>([]);
   const [transactions, setTransactions] = useState<TransactionItem[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
-  const [showAllLeaderboard, setShowAllLeaderboard] = useState(false);
   const [lbExamFilter, setLbExamFilter] = useState<string>('ALL');
+  const [lbSearch, setLbSearch] = useState<string>('');
+  const [lbPage, setLbPage] = useState<number>(1);
   const [loadingData, setLoadingData] = useState(true);
 
   const [editName, setEditName] = useState(profile?.fullName || '');
@@ -1121,21 +1126,23 @@ export function ParticipantDashboard({
           )}
 
           {activeMenu === 'ranking' && (() => {
-            const displayedLb = showAllLeaderboard
-              ? filteredLeaderboard
-              : filteredLeaderboard.slice(0, 10);
+            const lbPageData = buildRankedLeaderboardPage(leaderboard, {
+              examFilter: lbExamFilter,
+              searchQuery: lbSearch,
+              page: lbPage,
+              pageSize: 10,
+            });
             const myRankIdx = filteredLeaderboard.findIndex((e) => e.userId === user?.uid);
             return (
               <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-                <div className="p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="p-5 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                   <div>
                     <h2 className="text-base font-extrabold text-[#0F172A]">
-                      {showAllLeaderboard
-                        ? `Semua Peringkat Peserta (${filteredLeaderboard.length})`
-                        : '10 Besar Ranking Nasional'}
+                      Leaderboard Aktual · Ranking Semua Peserta
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Berdasarkan percobaan pertama yang valid (Nilai tertinggi · Durasi tercepat).
+                      Menampilkan 10 per halaman dari total {lbPageData.totalBeforeSearch} entri
+                      (Nilai tertinggi · Durasi tercepat).
                       {myRankIdx >= 0 && (
                         <span className="ml-1.5 font-bold text-[#2563EB]">
                           Peringkat Anda: #{myRankIdx + 1} dari {filteredLeaderboard.length}
@@ -1143,21 +1150,27 @@ export function ParticipantDashboard({
                       )}
                     </p>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {filteredLeaderboard.length > 10 && (
-                      <button
-                        type="button"
-                        onClick={() => setShowAllLeaderboard((v) => !v)}
-                        className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                      >
-                        {showAllLeaderboard
-                          ? 'Lihat 10 Besar Saja'
-                          : `Lihat Semua (${filteredLeaderboard.length})`}
-                      </button>
-                    )}
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={lbSearch}
+                        onChange={(e) => {
+                          setLbSearch(e.target.value);
+                          setLbPage(1);
+                        }}
+                        placeholder="Cari nama / instansi..."
+                        aria-label="Cari peserta di ranking nasional"
+                        className="w-full sm:w-48 pl-8 pr-3 py-2 rounded-xl border border-slate-300 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30 focus:border-[#2563EB]"
+                      />
+                    </div>
                     <select
                       value={lbExamFilter}
-                      onChange={(e) => setLbExamFilter(e.target.value)}
+                      onChange={(e) => {
+                        setLbExamFilter(e.target.value);
+                        setLbPage(1);
+                      }}
                       className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold bg-white"
                     >
                       <option value="ALL">Semua Try Out</option>
@@ -1170,9 +1183,9 @@ export function ParticipantDashboard({
                   </div>
                 </div>
                 <div className="overflow-x-auto">
-                  {filteredLeaderboard.length === 0 ? (
+                  {lbPageData.rows.length === 0 ? (
                     <div className="p-8 text-center text-xs text-slate-500">
-                      Belum ada data ranking untuk filter ini.
+                      Belum ada data ranking yang cocok untuk filter atau pencarian ini.
                     </div>
                   ) : (
                     <table className="w-full text-left text-xs sm:text-sm">
@@ -1189,39 +1202,75 @@ export function ParticipantDashboard({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {displayedLb.map((e, i) => (
+                        {lbPageData.rows.map(({ entry: e, rank }) => (
                           <tr
                             key={e.id}
                             className={e.userId === user?.uid ? 'bg-blue-50/70' : ''}
                           >
-                            <td className="py-3 px-4 font-bold tabular-nums">#{i + 1}</td>
-                          <td className="py-3 px-4 font-semibold text-[#0F172A]">
-                            <div>
-                              {e.displayName} {e.userId === user?.uid ? '(Anda)' : ''}
-                            </div>
-                            {e.targetAgency && (
-                              <div className="text-[11px] font-normal text-slate-500">
-                                {e.targetAgency}
+                            <td className="py-3 px-4 font-bold tabular-nums">#{rank}</td>
+                            <td className="py-3 px-4 font-semibold text-[#0F172A]">
+                              <div>
+                                {e.displayName} {e.userId === user?.uid ? '(Anda)' : ''}
                               </div>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 text-xs text-slate-600">{e.examTitle}</td>
-                          <td className="py-3 px-4 text-right tabular-nums">{e.twkScore}</td>
-                          <td className="py-3 px-4 text-right tabular-nums">{e.tiuScore}</td>
-                          <td className="py-3 px-4 text-right tabular-nums">{e.tkpScore}</td>
-                          <td className="py-3 px-4 text-right font-extrabold text-[#2563EB] tabular-nums">
-                            {e.totalScore}
-                          </td>
-                          <td className="py-3 px-4 text-right text-xs text-slate-500 tabular-nums">
-                            {formatDurationID(e.durationSeconds)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                              {e.targetAgency && (
+                                <div className="text-[11px] font-normal text-slate-500">
+                                  {e.targetAgency}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-xs text-slate-600">{e.examTitle}</td>
+                            <td className="py-3 px-4 text-right tabular-nums">{e.twkScore}</td>
+                            <td className="py-3 px-4 text-right tabular-nums">{e.tiuScore}</td>
+                            <td className="py-3 px-4 text-right tabular-nums">{e.tkpScore}</td>
+                            <td className="py-3 px-4 text-right font-extrabold text-[#2563EB] tabular-nums">
+                              {e.totalScore}
+                            </td>
+                            <td className="py-3 px-4 text-right text-xs text-slate-500 tabular-nums">
+                              {formatDurationID(e.durationSeconds)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+                {lbPageData.totalFiltered > 0 && (
+                  <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-600">
+                    <div className="tabular-nums">
+                      Menampilkan{' '}
+                      <strong>
+                        {(lbPageData.currentPage - 1) * lbPageData.pageSize + 1}–
+                        {(lbPageData.currentPage - 1) * lbPageData.pageSize + lbPageData.rows.length}
+                      </strong>{' '}
+                      dari <strong>{lbPageData.totalFiltered}</strong> peserta
+                      {lbPageData.totalPages > 1 &&
+                        ` · Halaman ${lbPageData.currentPage} dari ${lbPageData.totalPages}`}
+                    </div>
+                    {lbPageData.totalPages > 1 && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={lbPageData.currentPage <= 1}
+                          onClick={() => setLbPage((p) => Math.max(1, p - 1))}
+                          className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-bold hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                          Sebelumnya
+                        </button>
+                        <button
+                          type="button"
+                          disabled={lbPageData.currentPage >= lbPageData.totalPages}
+                          onClick={() => setLbPage((p) => Math.min(lbPageData.totalPages, p + 1))}
+                          className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-bold hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1"
+                        >
+                          Berikutnya
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
-            </div>
             );
           })()}
 

@@ -4,6 +4,7 @@ import {
   CPNS_AGENCY_OPTIONS,
   TRYOUT_AKBAR_END_MS,
   TRYOUT_AKBAR_START_MS,
+  buildRankedLeaderboardPage,
   calculateVoucherDiscount,
   computeRemainingSeconds,
   evaluateSkdAttempt,
@@ -368,4 +369,52 @@ test('pickFeaturedAkbarExam chooses open or upcoming Batch 2 over ended SKD_AKBA
 
   const nowJan10 = Date.parse('2027-01-10T10:00:00+07:00');
   assert.equal(pickFeaturedAkbarExam([endedGratis, batch2], nowJan10)?.id, 'exam_tryout_akbar_2026');
+});
+
+test('buildRankedLeaderboardPage paginates 10 rows per page and preserves true overall rank on search and page 2', () => {
+  const entries: LeaderboardEntry[] = Array.from({ length: 23 }, (_, i) => ({
+    id: `lb_${i}`,
+    examId: i % 5 === 0 ? 'exam_akbar' : 'exam_gratis',
+    examTitle: i % 5 === 0 ? 'Try Out Akbar' : 'Try Out Gratis',
+    packageId: 'pkg',
+    userId: `u_${i}`,
+    displayName: `Peserta ${String(i + 1).padStart(2, '0')}`,
+    targetAgency: i === 12 ? 'Kementerian Kehutanan' : 'Kementerian Keuangan',
+    twkScore: 100,
+    tiuScore: 100,
+    tkpScore: 200,
+    totalScore: 500 - i * 5,
+    durationSeconds: 1800 + i * 10,
+    completedAt: 1000 + i,
+  }));
+
+  const p1 = buildRankedLeaderboardPage(entries, { page: 1, pageSize: 10 });
+  assert.equal(p1.totalBeforeSearch, 23);
+  assert.equal(p1.totalPages, 3);
+  assert.equal(p1.rows.length, 10);
+  assert.equal(p1.rows[0].rank, 1);
+  assert.equal(p1.rows[9].rank, 10);
+
+  const p2 = buildRankedLeaderboardPage(entries, { page: 2, pageSize: 10 });
+  assert.equal(p2.rows.length, 10);
+  assert.equal(p2.rows[0].rank, 11);
+  assert.equal(p2.rows[9].rank, 20);
+
+  const search = buildRankedLeaderboardPage(entries, {
+    searchQuery: 'kehutanan',
+    page: 1,
+    pageSize: 10,
+  });
+  assert.equal(search.totalFiltered, 1);
+  assert.equal(search.rows[0].entry.displayName, 'Peserta 13');
+  assert.equal(search.rows[0].rank, 13);
+
+  const filteredExam = buildRankedLeaderboardPage(entries, {
+    examFilter: 'exam_akbar',
+    page: 99,
+    pageSize: 10,
+  });
+  assert.equal(filteredExam.totalBeforeSearch, 5);
+  assert.equal(filteredExam.currentPage, 1);
+  assert.equal(filteredExam.rows[0].rank, 1);
 });
