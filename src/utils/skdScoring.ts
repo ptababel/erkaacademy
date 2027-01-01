@@ -99,6 +99,55 @@ export function getExamAccessWindowState(
   };
 }
 
+export function pickFeaturedAkbarExam(
+  exams: ExamConfig[],
+  serverNowMs: number
+): ExamConfig | null {
+  const candidates = exams.filter(
+    (e) => e.examType === 'SKD_AKBAR' || e.id.startsWith('exam_tryout_akbar_')
+  );
+  if (candidates.length === 0) return null;
+
+  const statusPriority: Record<ExamAccessWindowState['status'], number> = {
+    open: 0,
+    upcoming: 1,
+    ended: 2,
+  };
+
+  const ranked = candidates
+    .map((exam) => ({
+      exam,
+      win: getExamAccessWindowState(exam, serverNowMs),
+      isDedicatedAkbarId: exam.id.startsWith('exam_tryout_akbar_') ? 0 : 1,
+    }))
+    .sort((a, b) => {
+      if (statusPriority[a.win.status] !== statusPriority[b.win.status]) {
+        return statusPriority[a.win.status] - statusPriority[b.win.status];
+      }
+      if (a.win.status === 'open') {
+        if (a.isDedicatedAkbarId !== b.isDedicatedAkbarId) {
+          return a.isDedicatedAkbarId - b.isDedicatedAkbarId;
+        }
+        const aEnd = a.win.endAtMs ?? 0;
+        const bEnd = b.win.endAtMs ?? 0;
+        if (aEnd !== bEnd) return bEnd - aEnd;
+        return (b.win.startAtMs ?? 0) - (a.win.startAtMs ?? 0);
+      }
+      if (a.win.status === 'upcoming') {
+        if (a.win.remainingToStartMs !== b.win.remainingToStartMs) {
+          return a.win.remainingToStartMs - b.win.remainingToStartMs;
+        }
+        return a.isDedicatedAkbarId - b.isDedicatedAkbarId;
+      }
+      const aLatest = a.win.endAtMs ?? a.win.startAtMs ?? 0;
+      const bLatest = b.win.endAtMs ?? b.win.startAtMs ?? 0;
+      if (aLatest !== bLatest) return bLatest - aLatest;
+      return a.isDedicatedAkbarId - b.isDedicatedAkbarId;
+    });
+
+  return ranked[0]?.exam ?? null;
+}
+
 export function normalizeTargetAgency(value: string | null | undefined): string {
   return (value || '').trim().replace(/\s+/g, ' ').slice(0, 120);
 }

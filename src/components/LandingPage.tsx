@@ -30,7 +30,11 @@ import {
   formatWIB,
   syncAkbarScheduleDescription,
 } from '../utils/formatters';
-import { getExamAccessWindowState, sortLeaderboardEntries } from '../utils/skdScoring';
+import {
+  getExamAccessWindowState,
+  pickFeaturedAkbarExam,
+  sortLeaderboardEntries,
+} from '../utils/skdScoring';
 import { PricingCatalog } from './PricingCatalog';
 import type { LeaderboardEntry, PackageItem } from '../types';
 
@@ -90,8 +94,8 @@ export function LandingPage({
   const ownedPackageIds = entitlements.map((e) => e.packageId);
 
   const akbarExam =
-    exams.find((e) => e.examType === 'SKD_AKBAR' || e.id === 'exam_tryout_akbar_2026') ||
-    DEFAULT_EXAMS.find((e) => e.id === 'exam_tryout_akbar_2026');
+    pickFeaturedAkbarExam(exams, nowMs) ||
+    pickFeaturedAkbarExam(DEFAULT_EXAMS, nowMs);
   const akbarWindow = akbarExam ? getExamAccessWindowState(akbarExam, nowMs) : null;
 
   const navLinks = [

@@ -48,11 +48,18 @@ import {
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from './Toast';
-import { formatCountdownLongID, formatDurationID, formatRupiah, formatWIB } from '../utils/formatters';
+import {
+  formatCountdownLongID,
+  formatDurationID,
+  formatRupiah,
+  formatWIB,
+  syncAkbarScheduleDescription,
+} from '../utils/formatters';
 import {
   CPNS_AGENCY_OPTIONS,
   getExamAccessWindowState,
   normalizeTargetAgency,
+  pickFeaturedAkbarExam,
   sortLeaderboardEntries,
 } from '../utils/skdScoring';
 import { PricingCatalog } from './PricingCatalog';
@@ -405,7 +412,7 @@ export function ParticipantDashboard({
     const exhausted = !isAdminUser && ex.maxAttempts > 0 && remaining === 0;
     const windowState = getExamAccessWindowState(ex, nowMs);
     const scheduleLocked = windowState.status !== 'open';
-    const isAkbar = ex.examType === 'SKD_AKBAR' || ex.id === 'exam_tryout_akbar_2026';
+    const isAkbar = ex.examType === 'SKD_AKBAR' || ex.id.startsWith('exam_tryout_akbar_');
 
     return (
       <div
@@ -427,7 +434,11 @@ export function ParticipantDashboard({
             <span className="text-slate-500">{ex.durationMinutes} Menit</span>
           </div>
           <h3 className="mt-2 text-base font-bold text-[#0F172A]">{ex.title}</h3>
-          <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">{ex.description}</p>
+          <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
+            {isAkbar
+              ? syncAkbarScheduleDescription(ex.description, ex.startAtMs, ex.endAtMs)
+              : ex.description}
+          </p>
 
           {(ex.startAtMs || ex.endAtMs) && (
             <div
@@ -864,7 +875,13 @@ export function ParticipantDashboard({
                   Try Out Terbaru & Paket Eksklusif
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {exams.slice(0, 6).map(renderExamCard)}
+                  {(() => {
+                    const featuredAkbar = pickFeaturedAkbarExam(exams, nowMs);
+                    const ordered = featuredAkbar
+                      ? [featuredAkbar, ...exams.filter((e) => e.id !== featuredAkbar.id)]
+                      : exams;
+                    return ordered.slice(0, 6).map(renderExamCard);
+                  })()}
                 </div>
               </div>
             </>

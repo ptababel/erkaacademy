@@ -13,6 +13,7 @@ import {
   isValidQuestionImageUrl,
   isValidTargetAgency,
   normalizeTargetAgency,
+  pickFeaturedAkbarExam,
   sanitizeQuestionImageUrl,
   shouldUpdateLeaderboard,
   sortLeaderboardEntries,
@@ -316,4 +317,55 @@ test('dynamic WIB schedule formatters reflect updated 19 Dec 2026 schedule and r
     ),
     'Simulasi SKD CPNS serentak nasional se-Indonesia. Dibuka khusus pada 19 Desember 2026, 08.00 WIB – 21 Desember 2026, 00.00 WIB dengan wajib mengisi instansi tujuan CPNS sebelum mulai.'
   );
+});
+
+test('pickFeaturedAkbarExam chooses open or upcoming Batch 2 over ended SKD_AKBAR exams', () => {
+  const baseExam = {
+    description: '',
+    year: 2026,
+    packageId: 'pkg',
+    questionIds: [],
+    durationMinutes: 100,
+    totalQuestions: 110,
+    twkCount: 30,
+    tiuCount: 35,
+    tkpCount: 45,
+    passingGradeTwk: 65,
+    passingGradeTiu: 80,
+    passingGradeTkp: 166,
+    isFree: true,
+    maxAttempts: 3,
+    allowDiscussion: true,
+    shuffleQuestions: false,
+    shuffleOptions: false,
+    status: 'published' as const,
+    version: 1,
+  };
+
+  const endedGratis = {
+    ...baseExam,
+    id: 'exam_gratis_1',
+    title: 'Try Out SKD Gratis — Simulasi CAT Nasional 2026',
+    examType: 'SKD_AKBAR' as const,
+    startAtMs: Date.parse('2026-12-19T08:00:00+07:00'),
+    endAtMs: Date.parse('2026-12-21T00:00:00+07:00'),
+  };
+
+  const batch2 = {
+    ...baseExam,
+    id: 'exam_tryout_akbar_2026',
+    title: 'Try Out Akbar SKD Se-Indonesia — Batch 2',
+    examType: 'SKD_AKBAR' as const,
+    startAtMs: Date.parse('2027-01-02T08:00:00+07:00'),
+    endAtMs: Date.parse('2027-01-05T00:00:00+07:00'),
+  };
+
+  const nowDec29 = Date.parse('2026-12-29T16:35:00+07:00');
+  assert.equal(pickFeaturedAkbarExam([endedGratis, batch2], nowDec29)?.id, 'exam_tryout_akbar_2026');
+
+  const nowJan3 = Date.parse('2027-01-03T10:00:00+07:00');
+  assert.equal(pickFeaturedAkbarExam([endedGratis, batch2], nowJan3)?.id, 'exam_tryout_akbar_2026');
+
+  const nowJan10 = Date.parse('2027-01-10T10:00:00+07:00');
+  assert.equal(pickFeaturedAkbarExam([endedGratis, batch2], nowJan10)?.id, 'exam_tryout_akbar_2026');
 });

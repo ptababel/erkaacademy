@@ -17,7 +17,7 @@ import { AuthModal } from './components/AuthModal';
 import { CheckoutModal } from './components/CheckoutModal';
 import { DEFAULT_EXAMS } from './data/seedData';
 import { formatWIB } from './utils/formatters';
-import { getExamAccessWindowState } from './utils/skdScoring';
+import { getExamAccessWindowState, pickFeaturedAkbarExam } from './utils/skdScoring';
 import type {
   ExamConfig,
   ExamResult,
@@ -232,12 +232,13 @@ function AppRouter() {
   }, [exams, handleStartExam, showToast, user]);
 
   const handleTryAkbarCat = useCallback(() => {
+    const nowMs = Date.now() + serverOffsetMs;
     const akbarExam =
-      exams.find((e) => e.examType === 'SKD_AKBAR' || e.id === 'exam_tryout_akbar_2026') ||
-      DEFAULT_EXAMS.find((e) => e.id === 'exam_tryout_akbar_2026') ||
+      pickFeaturedAkbarExam(exams, nowMs) ||
+      pickFeaturedAkbarExam(DEFAULT_EXAMS, nowMs) ||
       DEFAULT_EXAMS[0];
     handleStartExam(akbarExam, false);
-  }, [exams, handleStartExam]);
+  }, [exams, handleStartExam, serverOffsetMs]);
 
   const handleSelectBuyPackage = (pkg: PackageItem) => {
     if (pkg.promoPrice === 0) {
